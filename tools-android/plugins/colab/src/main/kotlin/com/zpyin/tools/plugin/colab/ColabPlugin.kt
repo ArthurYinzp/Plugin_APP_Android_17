@@ -59,6 +59,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.zpyin.tools.sdk.PluginHost
 import com.zpyin.tools.sdk.ToolPlugin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -119,26 +120,28 @@ internal class ColabState(private val host: PluginHost) {
 
     private fun change(edit: (List<Notebook>) -> List<Notebook>) {
         notebooks = edit(notebooks ?: return)
-        host.scope.launch(NonCancellable) {
-            val saved = writes.withLock {
-                val latest = notebooks.orEmpty() // a later change may already be in; writing it twice is harmless
-                withContext(Dispatchers.IO) {
-                    try {
-                        val out = file.startWrite()
+        host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                val saved = writes.withLock {
+                    val latest = notebooks.orEmpty() // a later change may already be in; writing it twice is harmless
+                    withContext(Dispatchers.IO) {
                         try {
-                            out.write(encode(latest).encodeToByteArray())
-                            file.finishWrite(out)
-                        } catch (e: IOException) {
-                            file.failWrite(out)
-                            throw e
+                            val out = file.startWrite()
+                            try {
+                                out.write(encode(latest).encodeToByteArray())
+                                file.finishWrite(out)
+                            } catch (e: IOException) {
+                                file.failWrite(out)
+                                throw e
+                            }
+                            true
+                        } catch (_: IOException) {
+                            false
                         }
-                        true
-                    } catch (_: IOException) {
-                        false
                     }
                 }
+                if (!saved) say(R.string.save_failed)
             }
-            if (!saved) say(R.string.save_failed)
         }
     }
 
