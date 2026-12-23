@@ -7,6 +7,7 @@ import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.kotlin.dsl.configure
 import org.gradle.kotlin.dsl.dependencies
 import org.gradle.kotlin.dsl.getByType
+import java.security.MessageDigest
 import java.util.Properties
 
 internal val Project.libs: VersionCatalog
@@ -34,6 +35,23 @@ private val sharedLibraries = listOf(
     "androidx-compose-material3",
     "androidx-compose-ui-tooling-preview",
 )
+
+/**
+ * One short value for the versions of everything host and plugins share. It goes into the host's and every
+ * plugin's manifest; the host refuses a plugin with another value instead of letting it crash later.
+ */
+internal fun Project.sharedLibsFingerprint(): String {
+    val versions = listOf("activityCompose", "composeBom", "coreKtx", "coroutines", "kotlin", "lifecycle")
+        .joinToString(";") { "$it=${sdk(it)}" }
+    val hash = MessageDigest.getInstance("SHA-256").digest(versions.toByteArray())
+    return "libs-" + hash.joinToString("") { "%02x".format(it) }.take(12)
+}
+
+/** Exported packages must carry the release key: one signed otherwise could never update or match the real host. */
+internal fun Project.hasReleaseKey(): Boolean = rootProject.file("keystore.properties").exists()
+
+internal const val NO_RELEASE_KEY =
+    "keystore.properties is missing, so nothing was exported. See keystore.properties.example; debug builds don't need it."
 
 internal fun Project.addSharedLibraries(configuration: String = "implementation") {
     pluginManager.apply("org.jetbrains.kotlin.plugin.compose")
@@ -79,8 +97,8 @@ internal fun Project.configureApplication() {
                 isShrinkResources = true
                 isDebuggable = false
                 proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
-                // No keystore.properties: fall back to the debug key so host and plugins still share a signature.
-                signingConfig = signingConfigs.findByName("shared") ?: signingConfigs.getByName("debug")
+                // Without keystore.properties the package stays unsigned and the export tasks fail.
+                signingConfig = signingConfigs.findByName("shared")
             }
         }
 

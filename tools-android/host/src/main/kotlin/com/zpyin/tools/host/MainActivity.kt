@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.zpyin.tools.sdk.ToolsTheme
+import java.time.LocalDate
 
 class MainActivity : ComponentActivity() {
     private val vm: HostViewModel by viewModels()
@@ -29,6 +30,12 @@ class MainActivity : ComponentActivity() {
                 val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                     uri?.let(vm::import)
                 }
+                val backupTarget = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+                    uri?.let(vm::backup)
+                }
+                val backupSource = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                    uri?.let(vm::restore)
+                }
                 LaunchedEffect(Unit) { vm.messages.collect { snackbar.showSnackbar(it) } }
                 HostScreen(
                     state = state,
@@ -36,6 +43,8 @@ class MainActivity : ComponentActivity() {
                     onOpen = ::open,
                     onImport = { picker.launch(arrayOf("*/*")) },
                     onRemove = vm::remove,
+                    onBackup = { backupTarget.launch("Tools-backup-${LocalDate.now()}.zip") },
+                    onRestore = { backupSource.launch(arrayOf("*/*")) },
                     onCrashSeen = vm::crashSeen,
                 )
             }

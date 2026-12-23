@@ -19,6 +19,21 @@ interface ToolPlugin {
     fun Content(host: PluginHost)
 }
 
+/** What a foreground task does; the system applies different rules to each. */
+enum class TaskType {
+    /** Records audio. */
+    MICROPHONE,
+
+    /** Works through existing audio or video without recording; the system allows about 6 hours a day. */
+    MEDIA_PROCESSING,
+}
+
+/** Receiver of a foreground task's block. */
+interface TaskScope : CoroutineScope {
+    /** Updates the notification; [progress] is 0..1, or null for no progress bar. Callable from any thread. */
+    fun update(text: String, progress: Float? = null)
+}
+
 /** What the host offers a plugin. Call everything on the main thread. */
 interface PluginHost {
     /** The current Activity. */
@@ -60,6 +75,33 @@ interface PluginHost {
      * or `null` to follow the system light/dark theme again.
      */
     fun setDarkSystemBars(dark: Boolean?) {}
+
+    /**
+     * Asks for the given runtime permissions if needed and returns whether all are granted. The host
+     * must declare them; it declares RECORD_AUDIO and POST_NOTIFICATIONS. Since API 2.
+     */
+    suspend fun requestPermissions(vararg permissions: String): Boolean = false
+
+    /**
+     * Runs [block] as a foreground task that goes on when the screen is locked or the plugin screen is
+     * closed. Only for long work the user explicitly started. Since API 2.
+     *
+     * - Call while the plugin is visible. MICROPHONE needs RECORD_AUDIO granted first; without
+     *   POST_NOTIFICATIONS the task still runs, but its notification is hidden.
+     * - One task at a time across all plugins: throws IllegalStateException if one is running.
+     * - The user can stop it from the notification, which cancels the returned [Job]. Save results in
+     *   storageDir as you go, or in `finally` with NonCancellable.
+     * - Don't use this [PluginHost] inside [block], it belongs to the screen; read storageDir beforehand.
+     * - [block] runs on Dispatchers.Default. An exception that escapes it counts as a plugin crash.
+     */
+    fun startTask(type: TaskType, title: String, block: suspend TaskScope.() -> Unit): Job =
+        throw UnsupportedOperationException()
+
+    /**
+     * This plugin's running task, also after its screen was closed and opened again; null if none.
+     * The plugin's `object`s survive as long as the task does, so they can carry live state. Since API 2.
+     */
+    val runningTask: Job? get() = null
 
     /** Closes the plugin. */
     fun close()

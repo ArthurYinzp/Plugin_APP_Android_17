@@ -37,7 +37,7 @@ class PluginStoreTest {
         PluginLayout.pluginsDir(app).deleteRecursively()
         File(app.filesDir, "plugin-data").deleteRecursively()
         PluginLayout.crashFile(app).delete()
-        store = PluginStore(app)
+        store = PluginStore(app, pluginAlive = { false })
     }
 
     @Test
@@ -138,7 +138,8 @@ class PluginStoreTest {
         val dataDir = PluginLayout.dataDir(app, "sample").apply { mkdirs() }
         File(dataDir, "state.txt").writeText("saved")
 
-        store.remove("sample")
+        var alive = true
+        PluginStore(app, pluginAlive = { alive.also { alive = false } }).remove("sample") // exits when asked
 
         assertFalse(PluginLayout.pluginDir(app, "sample").exists())
         assertFalse(dataDir.exists())

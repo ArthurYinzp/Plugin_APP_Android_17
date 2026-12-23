@@ -5,18 +5,17 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.hardware.Sensor
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.os.Process
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -26,13 +25,18 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.zpyin.tools.R
 import com.zpyin.tools.sdk.PluginContract
 import com.zpyin.tools.sdk.PluginHost
+import com.zpyin.tools.sdk.TaskScope
+import com.zpyin.tools.sdk.TaskType
 import com.zpyin.tools.sdk.ToolPlugin
 import com.zpyin.tools.sdk.ToolsTheme
 import dalvik.system.DexClassLoader
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -40,7 +44,8 @@ import java.io.File
  * Hosts a plugin in the separate :plugin process:
  * - Plugin code is loaded only when opened (DexClassLoader, parent = host, one copy of shared libraries).
  * - A plugin crash only takes down this process, never the host.
- * - When the last plugin screen closes the process exits, returning all memory and leaving no work.
+ * - When the last plugin screen closes and no task started by the user is running, the process exits,
+ *   returning all memory and leaving no work.
  */
 class PluginActivity : ComponentActivity(), PluginHost {
     private var plugin by mutableStateOf<ToolPlugin?>(null)
@@ -52,6 +57,11 @@ class PluginActivity : ComponentActivity(), PluginHost {
     private var configGen = 0
     private var darkSystemBars: Boolean? = null
     private var closeReceiverRegistered = false
+
+    private val permissionLock = Mutex()
+    private var permissionAnswer: CompletableDeferred<Unit>? = null
+    private val permissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { permissionAnswer?.complete(Unit) }
 
     private val closeReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -85,14 +95,13 @@ class PluginActivity : ComponentActivity(), PluginHost {
         enableStrictModeIfDebuggable(this)
         enableTransparentEdgeToEdge()
         super.onCreate(savedInstanceState)
-        cancelPendingExit()
-        open++
+        PluginProcess.lifetime.acquire()
         val pluginId = intent.getStringExtra(PluginLayout.EXTRA_ID)?.takeIf { PluginContract.ID_PATTERN.matches(it) }
             ?: return finish()
         id = pluginId
         registerReceiver(closeReceiver, IntentFilter(PluginLayout.ACTION_CLOSE_PLUGIN), RECEIVER_NOT_EXPORTED)
         closeReceiverRegistered = true
-        registerCrashHandler(pluginId)
+        PluginProcess.enter(this, pluginId)
 
         setContent { ToolsTheme { plugin?.Content(this@PluginActivity) } }
         lifecycleScope.launch {
@@ -140,9 +149,16 @@ class PluginActivity : ComponentActivity(), PluginHost {
             closeReceiverRegistered = false
             unregisterReceiver(closeReceiver)
         }
-        id?.let(::unregisterActiveId)
+        id?.let { PluginProcess.leave(this, it) }
         super.onDestroy()
-        if (--open == 0 && isFinishing && !isChangingConfigurations) scheduleProcessExit()
+        PluginProcess.lifetime.release(exitWhenIdle = isFinishing && !isChangingConfigurations)
+    }
+
+    /** The notification of a running task reuses the top plugin screen; open another one if it shows a different plugin. */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        val requested = intent.getStringExtra(PluginLayout.EXTRA_ID) ?: return
+        if (requested != id) startActivity(intent(this, requested))
     }
 
     // ── PluginHost ──────────────────────────────────────────────────────────
@@ -167,28 +183,30 @@ class PluginActivity : ComponentActivity(), PluginHost {
         enableTransparentEdgeToEdge(dark)
     }
 
-    override fun close() = finish()
+    override suspend fun requestPermissions(vararg permissions: String): Boolean =
+        withContext(Dispatchers.Main.immediate) {
+            permissionLock.withLock { // the system shows one request at a time
+                val missing = permissions.filterNot(::isGranted)
+                if (missing.isNotEmpty()) {
+                    val answered = CompletableDeferred<Unit>().also { permissionAnswer = it }
+                    permissionLauncher.launch(missing.toTypedArray())
+                    answered.await()
+                }
+                permissions.all(::isGranted)
+            }
+        }
 
-    /** Records an uncaught crash (active plugin id + stack trace) for the host to show, then lets it proceed. */
-    private fun registerCrashHandler(pluginId: String) {
-        val install = synchronized(activeIds) {
-            activeIds += pluginId
-            val shouldInstall = !crashHandlerInstalled
-            crashHandlerInstalled = true
-            shouldInstall
-        }
-        if (!install) return
-        val file = PluginLayout.crashFile(this)
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            try {
-                val blamed = synchronized(activeIds) { activeIds.lastOrNull() }.orEmpty()
-                file.parentFile?.mkdirs()
-                file.writeText(blamed + "\n" + e.stackTraceToString())
-            } catch (_: Exception) {}
-            previous?.uncaughtException(t, e)
-        }
+    private fun isGranted(permission: String) =
+        checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+
+    override fun startTask(type: TaskType, title: String, block: suspend TaskScope.() -> Unit): Job {
+        check(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) { "Start tasks while the plugin is visible" }
+        return PluginTaskService.start(this, PluginTask(checkNotNull(id), type, title, block))
     }
+
+    override val runningTask: Job? get() = id?.let(PluginTaskService::running)
+
+    override fun close() = finish()
 
     // ── Loading ───────────────────────────────────────────────────────────────
 
@@ -199,7 +217,11 @@ class PluginActivity : ComponentActivity(), PluginHost {
         check(apk.isFile) { "Plugin package missing" }
         val dataDir = PluginLayout.dataDir(this, id).apply { mkdirs() }
         val meta = PluginLayout.readMeta(File(dir, PluginLayout.META))
-        check(PluginContract.isCompatible(meta.api)) { getString(R.string.import_incompatible, meta.api) }
+        when (PluginLayout.compatibility(meta.api, meta.libs, PluginLayout.hostLibs(this))) {
+            Compatibility.API -> error(getString(R.string.import_incompatible, meta.api))
+            Compatibility.LIBRARIES -> error(getString(R.string.import_libs_mismatch))
+            Compatibility.OK -> Unit
+        }
         check(meta.entry.isNotEmpty()) { "Plugin metadata missing entry class" }
 
         val key = "$id@${apk.lastModified()}:${apk.length()}"
@@ -223,39 +245,8 @@ class PluginActivity : ComponentActivity(), PluginHost {
     }
 
     companion object {
-        private var open = 0
-        private var crashHandlerInstalled = false
-        private val activeIds = ArrayList<String>()
-        private val mainHandler = Handler(Looper.getMainLooper())
-        private var pendingExit: Runnable? = null
         /** Reuses the class loader when a plugin is reopened in the same process (the key changes on update). */
         private val loaders = HashMap<String, ClassLoader>()
-
-        private fun unregisterActiveId(pluginId: String) {
-            synchronized(activeIds) {
-                val idx = activeIds.lastIndexOf(pluginId)
-                if (idx >= 0) activeIds.removeAt(idx)
-            }
-        }
-
-        private fun cancelPendingExit() {
-            pendingExit?.let(mainHandler::removeCallbacks)
-            pendingExit = null
-        }
-
-        /**
-         * Lets ActivityThread finish reporting activityDestroyed to AMS and gives brief in-flight
-         * plugin file writes time to flush before terminating the :plugin process.
-         */
-        private fun scheduleProcessExit() {
-            cancelPendingExit()
-            val task = Runnable {
-                pendingExit = null
-                if (open == 0) Process.killProcess(Process.myPid())
-            }
-            pendingExit = task
-            mainHandler.postDelayed(task, 250L)
-        }
 
         fun intent(context: Context, id: String): Intent =
             Intent(context, PluginActivity::class.java).putExtra(PluginLayout.EXTRA_ID, id)

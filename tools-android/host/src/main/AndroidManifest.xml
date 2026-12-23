@@ -1,7 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No permissions needed: plugins are files in private storage, never installed on the system. -->
+    <!-- Importing and running ordinary plugins needs no permission. These exist for plugins (which can only use
+         what the host declares): nothing is requested or started until the user uses such a plugin. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- Lets a plugin find the system speech recogniser. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup"
@@ -10,6 +27,9 @@
         android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true"
         android:theme="@style/Theme.Tools">
+
+        <!-- Shared library fingerprint, compared with the one in each plugin (see PluginContract.META_LIBS). -->
+        <meta-data android:name="com.zpyin.tools.plugin.LIBS" android:value="${sharedLibs}" />
 
         <activity
             android:name=".host.MainActivity"
@@ -26,6 +46,13 @@
             android:name=".host.PluginActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|layoutDirection|locale|colorMode|touchscreen|grammaticalGender|mcc|mnc"
             android:exported="false"
+            android:process=":plugin" />
+
+        <!-- Only runs while a plugin task the user started is running. -->
+        <service
+            android:name=".host.PluginTaskService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProcessing"
             android:process=":plugin" />
     </application>
 </manifest>

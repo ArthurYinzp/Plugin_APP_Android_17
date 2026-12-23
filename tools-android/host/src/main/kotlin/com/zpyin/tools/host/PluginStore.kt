@@ -1,23 +1,21 @@
 package com.zpyin.tools.host
 
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.WorkerThread
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.core.graphics.drawable.toBitmap
 import com.zpyin.tools.R
 import com.zpyin.tools.sdk.PluginContract
 import java.io.File
 import java.io.InputStream
 import java.io.OutputStream
-import java.security.MessageDigest
 import java.text.Collator
 import java.util.zip.ZipFile
 import kotlin.math.roundToInt
@@ -33,7 +31,13 @@ import kotlin.math.roundToInt
  *
  * Replacement goes through a staging directory and a rename, so a failed import never leaves half a plugin.
  */
-internal class PluginStore(private val context: Context) {
+internal class PluginStore(
+    private val context: Context,
+    private val packages: PackageReader = ApkReader(context),
+    private val pluginAlive: () -> Boolean = { PluginProcess.isAlive(context) },
+) {
+    private val hostLibs by lazy { PluginLayout.hostLibs(context) }
+
     /** Lazily resolved inside @WorkerThread methods so constructing PluginStore on main thread does no disk I/O. */
     private val root by lazy { PluginLayout.pluginsDir(context) }
     private val cache = HashMap<String, CachedInfo>()
@@ -63,6 +67,25 @@ internal class PluginStore(private val context: Context) {
         return text?.let { it.substringBefore('\n') to it.substringAfter('\n', "") }
     }
 
+    /**
+     * The latest native crash (.so) of the plugin process that was not shown yet. No exception handler
+     * sees those, so they come from the system's exit records.
+     */
+    @WorkerThread
+    fun takeNativeCrash(): Pair<String, String>? {
+        val exit = context.getSystemService(ActivityManager::class.java)
+            .getHistoricalProcessExitReasons(null, 0, 16)
+            .firstOrNull {
+                it.reason == ApplicationExitInfo.REASON_CRASH_NATIVE &&
+                    it.processName == context.packageName + PluginLayout.PROCESS_SUFFIX
+            } ?: return null
+        val seen = File(context.filesDir, PluginLayout.NATIVE_CRASH_SEEN)
+        if (exit.timestamp <= (runCatching { seen.readText().toLong() }.getOrNull() ?: 0L)) return null
+        seen.writeText(exit.timestamp.toString())
+        val id = exit.processStateSummary?.decodeToString().orEmpty()
+        return id to "Native crash (signal ${exit.status})\n${exit.description.orEmpty()}"
+    }
+
     @WorkerThread
     fun list(): List<PluginInfo> {
         recoverInterrupted()
@@ -79,14 +102,18 @@ internal class PluginStore(private val context: Context) {
     /**
      * The process can die mid-import (callers hold the import lock, so nothing is in flight here):
      * ".<id>.old" without "<id>" is restored, every other leftover (".<id>.new", temp copies) is removed.
+     * Plugin data uses the same names while a backup is being restored.
      */
     internal fun recoverInterrupted() {
-        root.listFiles { f -> f.name.startsWith('.') }.orEmpty().forEach { dir ->
-            val id = dir.name.removePrefix(".").substringBeforeLast('.')
-            val dest = File(root, id)
-            val restore = dir.name.endsWith(".old") && PluginContract.ID_PATTERN.matches(id) && !dest.exists()
-            if (!restore || !dir.renameTo(dest)) dir.deleteRecursively()
+        for (parent in listOf(root, PluginLayout.dataRoot(context))) {
+            parent.listFiles { f -> f.name.startsWith('.') }.orEmpty().forEach { dir ->
+                val id = dir.name.removePrefix(".").substringBeforeLast('.')
+                val dest = File(parent, id)
+                val restore = dir.name.endsWith(".old") && PluginContract.ID_PATTERN.matches(id) && !dest.exists()
+                if (!restore || !dir.renameTo(dest)) dir.deleteRecursively()
+            }
         }
+        PluginLayout.restoreDir(context).deleteRecursively()
         context.cacheDir.listFiles { f -> f.name.startsWith("import") && f.name.endsWith(".apk") }.orEmpty().forEach { it.delete() }
     }
 
@@ -123,7 +150,7 @@ internal class PluginStore(private val context: Context) {
             when {
                 size == null -> false to text(R.string.import_bad_apk)
                 size > MAX_BYTES -> false to text(R.string.import_too_large, MAX_BYTES / (1024 * 1024))
-                else -> import(tmp)
+                else -> importPackage(tmp)
             }
         } catch (e: Exception) {
             false to text(R.string.import_failed, e.message ?: e.javaClass.simpleName)
@@ -135,49 +162,54 @@ internal class PluginStore(private val context: Context) {
     @WorkerThread
     fun remove(id: String) {
         require(PluginContract.ID_PATTERN.matches(id))
-        notifyClosePlugin(id)
+        closePlugin(id)
         cache.remove(id)
         File(root, id).deleteRecursively()
         PluginLayout.dataDir(context, id).deleteRecursively()
     }
 
-    /** Closes any split-screen/multi-window instance of [id] in :plugin before its files are removed or replaced. */
-    private fun notifyClosePlugin(id: String) {
+    /**
+     * Closes the screen and the running task of [id], then waits for :plugin to exit so nothing is
+     * written to files that are being removed or replaced. Goes on after the timeout in any case.
+     */
+    private fun closePlugin(id: String) {
+        if (!pluginAlive()) return
         context.sendBroadcast(
             Intent(PluginLayout.ACTION_CLOSE_PLUGIN)
                 .setPackage(context.packageName)
                 .putExtra(PluginLayout.EXTRA_ID, id),
         )
+        PluginProcess.awaitExit(CLOSE_WAIT_MS, pluginAlive)
     }
 
-    private fun import(apk: File): Pair<Boolean, String> {
-        val pm = context.packageManager
-        val flags = (PackageManager.GET_SIGNING_CERTIFICATES or PackageManager.GET_META_DATA).toLong()
-        val info = pm.archiveInfo(apk.path, flags) ?: return false to text(R.string.import_bad_apk)
-        val app = info.applicationInfo ?: return false to text(R.string.import_bad_apk)
-        app.sourceDir = apk.path
-        app.publicSourceDir = apk.path
-        val md = app.metaData
-        val pkg = info.packageName
-        val api = md?.getInt(PluginContract.META_API, 0) ?: 0
-        val entry = md?.getString(PluginContract.META_ENTRY)?.let { if (it.startsWith('.')) pkg + it else it }
+    /** Verifies and installs [apk]; the caller holds the import lock. */
+    @WorkerThread
+    internal fun importPackage(apk: File): Pair<Boolean, String> {
+        val pkg = packages.read(apk) ?: return false to text(R.string.import_bad_apk)
+        val md = pkg.metaData
+        val name = pkg.packageName
+        val api = md.getInt(PluginContract.META_API, 0)
+        val entry = md.getString(PluginContract.META_ENTRY)?.let { if (it.startsWith('.')) name + it else it }
             ?: return false to text(R.string.import_not_plugin)
-        val id = md.getString(PluginContract.META_ID) ?: pkg.removePrefix(PluginContract.PACKAGE_PREFIX)
+        val id = md.getString(PluginContract.META_ID) ?: name.removePrefix(PluginContract.PACKAGE_PREFIX)
+        val libs = md.getString(PluginContract.META_LIBS).orEmpty()
 
-        when {
-            !pkg.startsWith(PluginContract.PACKAGE_PREFIX) || api == 0 || !PluginContract.ID_PATTERN.matches(id) ->
-                return false to text(R.string.import_not_plugin)
-            !signedByHost(info) -> return false to text(R.string.import_bad_signature)
-            !PluginContract.isCompatible(api) -> return false to text(R.string.import_incompatible, api)
+        if (!name.startsWith(PluginContract.PACKAGE_PREFIX) || api == 0 || !PluginContract.ID_PATTERN.matches(id)) {
+            return false to text(R.string.import_not_plugin)
+        }
+        // The plugin's signers must include every signing certificate of the host.
+        val hostSigners = packages.hostSigners()
+        if (hostSigners.isEmpty() || !pkg.signers.containsAll(hostSigners)) {
+            return false to text(R.string.import_bad_signature)
+        }
+        when (PluginLayout.compatibility(api, libs, hostLibs)) {
+            Compatibility.API -> return false to text(R.string.import_incompatible, api)
+            Compatibility.LIBRARIES -> return false to text(R.string.import_libs_mismatch)
+            Compatibility.OK -> Unit
         }
 
-        val label = app.loadLabel(pm).toString()
-        // android:resource gives an Int; android:value gives a String.
-        val descriptionRes = md.getInt(PluginContract.META_DESCRIPTION, 0)
-        val description = (
-            if (descriptionRes != 0) runCatching { pm.getResourcesForApplication(app).getString(descriptionRes) }.getOrNull()
-            else md.getString(PluginContract.META_DESCRIPTION)
-            ).orEmpty()
+        val label = pkg.label()
+        val description = pkg.description()
 
         val stage = File(root, ".$id.new").apply { deleteRecursively(); mkdirs() }
         try {
@@ -188,7 +220,7 @@ internal class PluginStore(private val context: Context) {
             val iconPx = (96 * context.resources.displayMetrics.density).roundToInt()
             runCatching {
                 File(stage, PluginLayout.ICON).outputStream().use {
-                    app.loadIcon(pm).toBitmap(iconPx, iconPx).compress(Bitmap.CompressFormat.PNG, 100, it)
+                    pkg.icon(iconPx).compress(Bitmap.CompressFormat.PNG, 100, it)
                 }
             }.onFailure { File(stage, PluginLayout.ICON).delete() } // the list falls back to a letter tile
             PluginLayout.writeMeta(
@@ -196,16 +228,17 @@ internal class PluginStore(private val context: Context) {
                 PluginMeta(
                     label = label,
                     description = description,
-                    version = md.getString(PluginContract.META_VERSION) ?: info.versionName.orEmpty(),
+                    version = md.getString(PluginContract.META_VERSION) ?: pkg.versionName,
                     api = api,
                     entry = entry,
+                    libs = libs,
                 ),
             )
             val dest = File(root, id)
             val old = File(root, ".$id.old").apply { deleteRecursively() }
             val replacing = dest.exists()
             if (replacing) {
-                notifyClosePlugin(id)
+                closePlugin(id)
                 check(dest.renameTo(old))
             }
             try {
@@ -223,25 +256,6 @@ internal class PluginStore(private val context: Context) {
         return true to text(R.string.installed, label)
     }
 
-    /** The plugin's signers must include every signing certificate of the host. */
-    private fun signedByHost(info: PackageInfo): Boolean {
-        val host = digests(
-            context.packageManager.getPackageInfo(
-                context.packageName,
-                PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()),
-            ),
-        )
-        val plugin = digests(info)
-        return host.isNotEmpty() && host.all { h -> plugin.any { it.contentEquals(h) } }
-    }
-
-    /** Current signers of an APK (compatible with key rotation: past revoked certificates are not required). */
-    private fun digests(info: PackageInfo): List<ByteArray> {
-        val s = info.signingInfo ?: return emptyList()
-        val certs = s.apkContentsSigners
-        return certs.orEmpty().map { MessageDigest.getInstance("SHA-256").digest(it.toByteArray()) }
-    }
-
     /** Null for a missing or unreadable entry, so one damaged plugin can't break the list. */
     private fun readInfo(dir: File): PluginInfo? = runCatching {
         val metaFile = File(dir, PluginLayout.META)
@@ -257,6 +271,7 @@ internal class PluginStore(private val context: Context) {
             description = meta.description,
             version = meta.version,
             api = meta.api,
+            compatibility = PluginLayout.compatibility(meta.api, meta.libs, hostLibs),
             icon = if (iconTime != 0L) BitmapFactory.decodeFile(iconFile.path)?.asImageBitmap()?.also { it.prepareToDraw() } else null,
         )
         cache[dir.name] = CachedInfo(metaTime, iconTime, info)
@@ -268,6 +283,7 @@ internal class PluginStore(private val context: Context) {
     companion object {
         /** Upper bound for an imported package, so a wrong file can't fill the storage. */
         const val MAX_BYTES = 200L * 1024 * 1024
+        private const val CLOSE_WAIT_MS = 3_000L
         /** Upper bound for extracted native libraries, protecting against zip bombs. */
         const val MAX_NATIVE_BYTES = 128L * 1024 * 1024
 

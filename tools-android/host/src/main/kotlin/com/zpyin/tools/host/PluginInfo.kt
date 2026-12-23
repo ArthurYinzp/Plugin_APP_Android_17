@@ -2,7 +2,6 @@ package com.zpyin.tools.host
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.ImageBitmap
-import com.zpyin.tools.sdk.PluginContract
 
 /** Metadata of an imported plugin, read from plugin.properties; listing never touches plugin code. */
 @Immutable
@@ -12,10 +11,14 @@ data class PluginInfo(
     val description: String,
     val version: String,
     val api: Int,
+    val compatibility: Compatibility,
     val icon: ImageBitmap?,
 ) {
-    val compatible: Boolean get() = PluginContract.isCompatible(api)
+    val compatible: Boolean get() = compatibility == Compatibility.OK
 }
+
+/** Whether this host can run a plugin, and if not, why. */
+enum class Compatibility { OK, API, LIBRARIES }
 
 @Immutable
 data class HostState(

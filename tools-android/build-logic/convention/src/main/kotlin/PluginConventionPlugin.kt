@@ -37,6 +37,11 @@ class PluginConventionPlugin : Plugin<Project> {
                 versionCode = 1
                 versionName = "1.0.0"
                 manifestPlaceholders["pluginId"] = pluginId
+                manifestPlaceholders["sharedLibs"] = sharedLibsFingerprint()
+            }
+            // Adds the fingerprint without every plugin having to declare it.
+            listOf("debug", "release").forEach {
+                sourceSets.getByName(it).manifest.srcFile(rootProject.file("gradle/plugin-manifest.xml"))
             }
             buildTypes {
                 getByName("release") {
@@ -50,12 +55,14 @@ class PluginConventionPlugin : Plugin<Project> {
         // ./gradlew :plugins:<id>:exportPlugin → ../Claude outputs/apk/<id>.tplug (the release APK under
         // another extension, so tapping it on a device never offers a system install).
         val apkDir = layout.buildDirectory.dir("outputs/apk/release")
+        val signed = hasReleaseKey()
         val ownPrefix = "L" + pkg.replace('.', '/') + "/"
         tasks.register("exportPlugin", Copy::class.java) {
             dependsOn("assembleRelease")
             // Parent-first loading resolves any class name the host also has to the host's class, so
             // every class in the package must live under the plugin's own package.
             doFirst {
+                check(signed) { NO_RELEASE_KEY }
                 apkDir.get().asFile.listFiles { f -> f.extension == "apk" }.orEmpty().forEach { apk ->
                     val stray = dexClassNames(apk).filterNot { it.startsWith(ownPrefix) }
                     check(stray.isEmpty()) { "${apk.name}: classes outside $ownPrefix would be shadowed by the host: $stray" }

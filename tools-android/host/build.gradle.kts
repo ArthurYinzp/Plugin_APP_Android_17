@@ -6,8 +6,8 @@ android {
     namespace = "com.zpyin.tools"
     defaultConfig {
         applicationId = "com.zpyin.tools"
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
     }
     buildTypes {
         release { proguardFiles("proguard-rules.pro") }

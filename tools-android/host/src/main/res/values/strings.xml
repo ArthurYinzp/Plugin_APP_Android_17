@@ -28,4 +28,25 @@
     <string name="crash_body">The plugin stopped unexpectedly. Tools itself is unaffected.</string>
     <string name="crash_details">Details</string>
     <string name="ok">OK</string>
+    <string name="import_libs_mismatch">Built with different library versions than this version of Tools. Rebuild the plugin and import it again.</string>
+    <string name="needs_rebuild">Needs rebuild · made for different library versions</string>
+    <string name="backup">Back up plugins and data</string>
+    <string name="restore">Restore from backup</string>
+    <string name="restore_title">Restore from backup?</string>
+    <string name="restore_body">Plugins in the backup replace the same plugins here, including their data. Other plugins are not changed.</string>
+    <string name="restore_choose">Choose file</string>
+    <plurals name="backup_done">
+        <item quantity="one">Backed up %d plugin</item>
+        <item quantity="other">Backed up %d plugins</item>
+    </plurals>
+    <plurals name="restore_done">
+        <item quantity="one">Restored %d plugin</item>
+        <item quantity="other">Restored %d plugins</item>
+    </plurals>
+    <string name="restore_partial">%1$s. Failed: %2$s</string>
+    <string name="restore_not_backup">This file isn’t a Tools backup</string>
+    <string name="restore_no_space">Not enough free storage</string>
+    <string name="plugin_running">A plugin is still running. Close it or stop its task first.</string>
+    <string name="task_channel">Running tasks</string>
+    <string name="task_stop">Stop</string>
 </resources>

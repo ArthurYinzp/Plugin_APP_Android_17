@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
 
 class HostViewModel(app: Application) : AndroidViewModel(app) {
     private val store = PluginStore(app)
-    private val io = Mutex() // import, remove and scan run one at a time
+    private val backup = PluginBackup(app, store)
     private var busyCount = 0
 
     private val _state = MutableStateFlow(HostState())
@@ -32,7 +32,7 @@ class HostViewModel(app: Application) : AndroidViewModel(app) {
     /** Called on resume: imports new dropins (debug aid), then re-reads the list. */
     fun refresh() = work(busy = false) {
         store.importDropins().forEach { say(it.second) }
-        store.takeCrash()?.let { (id, trace) ->
+        (store.takeCrash() ?: store.takeNativeCrash())?.let { (id, trace) ->
             val label = store.readLabel(id)
             _state.update { it.copy(crash = label to trace) }
         }
@@ -46,6 +46,12 @@ class HostViewModel(app: Application) : AndroidViewModel(app) {
         store.remove(p.id)
         say(text(R.string.uninstalled, p.label))
     }
+
+    /** Writes all plugins and their data to [uri]. */
+    fun backup(uri: Uri) = work(busy = true) { say(backup.export(uri)) }
+
+    /** Imports the plugins in the backup at [uri] and replaces their data. */
+    fun restore(uri: Uri) = work(busy = true) { say(backup.restore(uri)) }
 
     fun say(message: String) { _messages.trySend(message) }
 
@@ -75,5 +81,10 @@ class HostViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
         }
+    }
+
+    private companion object {
+        /** Import, remove, backup and scan run one at a time, also when a closed screen's work is still finishing. */
+        val io = Mutex()
     }
 }

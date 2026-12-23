@@ -80,6 +80,8 @@ fun HostScreen(
     onOpen: (PluginInfo) -> Unit,
     onImport: () -> Unit,
     onRemove: (PluginInfo) -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
     onCrashSeen: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -88,6 +90,7 @@ fun HostScreen(
     val fabExpanded by remember { derivedStateOf { grid.firstVisibleItemIndex == 0 } }
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     val removing = removingId?.let { id -> state.plugins.firstOrNull { it.id == id } }
+    var confirmRestore by rememberSaveable { mutableStateOf(false) }
     val startImport = { if (!state.busy) onImport() }
 
     Scaffold(
@@ -96,6 +99,14 @@ fun HostScreen(
         topBar = {
             LargeTopAppBar(
                 title = { Text(stringResource(R.string.app_name)) },
+                actions = {
+                    BackupMenu(
+                        enabled = state.loaded && !state.busy,
+                        canBackup = state.plugins.isNotEmpty(),
+                        onBackup = onBackup,
+                        onRestore = { confirmRestore = true },
+                    )
+                },
                 colors = TopAppBarDefaults.topAppBarColors(
                     containerColor = colors.background,
                     // Dark mode stays pure black when collapsed (OLED); light mode tints the bar.
@@ -160,6 +171,18 @@ fun HostScreen(
 
     state.crash?.let { (label, trace) -> CrashDialog(label, trace, onCrashSeen) }
 
+    if (confirmRestore) {
+        AlertDialog(
+            onDismissRequest = { confirmRestore = false },
+            title = { Text(stringResource(R.string.restore_title)) },
+            text = { Text(stringResource(R.string.restore_body)) },
+            confirmButton = {
+                TextButton(onClick = { confirmRestore = false; onRestore() }) { Text(stringResource(R.string.restore_choose)) }
+            },
+            dismissButton = { TextButton(onClick = { confirmRestore = false }) { Text(stringResource(R.string.cancel)) } },
+        )
+    }
+
     removing?.let { p ->
         AlertDialog(
             onDismissRequest = { removingId = null },
@@ -172,6 +195,27 @@ fun HostScreen(
             },
             dismissButton = { TextButton(onClick = { removingId = null }) { Text(stringResource(R.string.cancel)) } },
         )
+    }
+}
+
+@Composable
+private fun BackupMenu(enabled: Boolean, canBackup: Boolean, onBackup: () -> Unit, onRestore: () -> Unit) {
+    var menu by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { menu = true }, enabled = enabled) {
+            Icon(painterResource(R.drawable.ic_more), contentDescription = stringResource(R.string.more))
+        }
+        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.backup)) },
+                enabled = canBackup,
+                onClick = { menu = false; onBackup() },
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.restore)) },
+                onClick = { menu = false; onRestore() },
+            )
+        }
     }
 }
 
@@ -197,8 +241,12 @@ private fun PluginCard(p: PluginInfo, modifier: Modifier, onOpen: () -> Unit, on
                 Text(p.label, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    if (p.compatible) p.description
-                    else stringResource(R.string.needs_update, p.api, PluginContract.MIN_SUPPORTED_API, PluginContract.API_VERSION),
+                    when (p.compatibility) {
+                        Compatibility.OK -> p.description
+                        Compatibility.API ->
+                            stringResource(R.string.needs_update, p.api, PluginContract.MIN_SUPPORTED_API, PluginContract.API_VERSION)
+                        Compatibility.LIBRARIES -> stringResource(R.string.needs_rebuild)
+                    },
                     style = type.bodyMedium,
                     color = if (p.compatible) colors.onSurfaceVariant else colors.error,
                     minLines = 2, // equal card heights across the grid
@@ -255,37 +303,39 @@ private fun PluginIcon(p: PluginInfo) {
 @Composable
 private fun EmptyState(modifier: Modifier, onImport: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier.fillMaxSize().padding(32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(200.dp).background(
-                Brush.radialGradient(listOf(colors.primary.copy(alpha = 0.22f), Color.Transparent)),
-            ),
-            Alignment.Center,
+    // Centred when it fits; scrolls on short windows (landscape phones, split screen, large fonts).
+    Box(modifier.fillMaxSize(), Alignment.Center) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(32.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Image(
-                painterResource(R.drawable.ic_logo),
-                contentDescription = null,
-                modifier = Modifier.size(104.dp).clip(RoundedCornerShape(30.dp)),
+            Box(
+                Modifier.size(200.dp).background(
+                    Brush.radialGradient(listOf(colors.primary.copy(alpha = 0.22f), Color.Transparent)),
+                ),
+                Alignment.Center,
+            ) {
+                Image(
+                    painterResource(R.drawable.ic_logo),
+                    contentDescription = null,
+                    modifier = Modifier.size(104.dp).clip(RoundedCornerShape(30.dp)),
+                )
+            }
+            Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                stringResource(R.string.empty),
+                style = MaterialTheme.typography.bodyLarge,
+                color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.widthIn(max = 380.dp),
             )
-        }
-        Text(stringResource(R.string.empty_title), style = MaterialTheme.typography.headlineSmall)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            stringResource(R.string.empty),
-            style = MaterialTheme.typography.bodyLarge,
-            color = colors.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 380.dp),
-        )
-        Spacer(Modifier.height(28.dp))
-        Button(onClick = onImport, contentPadding = PaddingValues(start = 20.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) {
-            Icon(painterResource(R.drawable.ic_add), contentDescription = null, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.import_plugin))
+            Spacer(Modifier.height(28.dp))
+            Button(onClick = onImport, contentPadding = PaddingValues(start = 20.dp, end = 24.dp, top = 12.dp, bottom = 12.dp)) {
+                Icon(painterResource(R.drawable.ic_add), contentDescription = null, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(R.string.import_plugin))
+            }
         }
     }
 }
