@@ -5,7 +5,6 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
-import android.os.SystemClock
 
 /** Process-wide state of the :plugin process: how long it lives and which plugin a crash belongs to. */
 internal object PluginProcess {
@@ -68,9 +67,9 @@ internal object PluginProcess {
 
     /** Blocks until [alive] turns false; returns false if it is still true after [timeoutMs]. */
     fun awaitExit(timeoutMs: Long, alive: () -> Boolean): Boolean {
-        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        val start = System.nanoTime()
         while (alive()) {
-            if (SystemClock.elapsedRealtime() >= deadline) return false
+            if (System.nanoTime() - start >= timeoutMs * 1_000_000) return false
             Thread.sleep(50)
         }
         return true
