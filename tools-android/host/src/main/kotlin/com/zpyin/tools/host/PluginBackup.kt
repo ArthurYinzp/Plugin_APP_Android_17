@@ -7,6 +7,7 @@ import androidx.annotation.WorkerThread
 import com.zpyin.tools.R
 import com.zpyin.tools.sdk.PluginContract
 import java.io.File
+import java.io.FilterInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.zip.Deflater
@@ -34,8 +35,11 @@ internal class PluginBackup(
         requireIdle()
         try {
             val out = checkNotNull(context.contentResolver.openOutputStream(uri, "wt")) { "Can't write the file" }
+            val damaged = store.list().filter { it.compatibility == Compatibility.DAMAGED }.map { it.id }
             val count = out.use { write(it) }
-            return context.resources.getQuantityString(R.plurals.backup_done, count, count)
+            val done = context.resources.getQuantityString(R.plurals.backup_done, count, count)
+            return if (damaged.isEmpty()) done
+            else context.getString(R.string.backup_partial, done, damaged.joinToString())
         } catch (e: Exception) {
             // A partial file must not pass for a backup.
             runCatching { DocumentsContract.deleteDocument(context.contentResolver, uri) }
@@ -50,8 +54,9 @@ internal class PluginBackup(
         return input.use { read(it) }
     }
 
+    /** Writes every readable plugin and returns their number. */
     internal fun write(out: OutputStream): Int {
-        val ids = store.list().map { it.id }
+        val ids = store.list().filter { it.compatibility != Compatibility.DAMAGED }.map { it.id }
         ZipOutputStream(out.buffered()).use { zip ->
             zip.setLevel(Deflater.BEST_SPEED)
             zip.putNextEntry(ZipEntry(HEADER))
@@ -101,7 +106,8 @@ internal class PluginBackup(
 
     private fun unpack(input: InputStream, stage: File) {
         var remaining = context.filesDir.usableSpace - RESERVED_BYTES
-        ZipInputStream(input.buffered()).use { zip ->
+        val tail = TailInputStream(input)
+        ZipInputStream(tail.buffered()).use { zip ->
             val header = zip.nextEntry
             val valid = header?.name == HEADER && zip.readNBytes(16).decodeToString() == FORMAT
             check(valid) { context.getString(R.string.restore_not_backup) }
@@ -113,6 +119,8 @@ internal class PluginBackup(
                 remaining -= target.outputStream().use { zip.copyToBounded(it, remaining + 1) }
                 check(remaining >= 0) { context.getString(R.string.restore_no_space) }
             }
+            // A file cut off between two entries reads without an error; only its end shows that it is incomplete.
+            check(tail.endsWithZipTrailer()) { context.getString(R.string.restore_incomplete) }
         }
     }
 
@@ -136,10 +144,14 @@ internal class PluginBackup(
         val old = File(dest.parentFile, ".$id.old").apply { deleteRecursively() }
         dest.parentFile?.mkdirs()
         if (dest.exists()) check(dest.renameTo(old)) { "Can't replace plugin data" }
-        if (from.isDirectory && !from.renameTo(dest)) {
-            old.renameTo(dest)
-            error("Can't restore plugin data")
+        if (from.isDirectory) {
+            from.fsyncTree()
+            if (!from.renameTo(dest)) {
+                old.renameTo(dest)
+                error("Can't restore plugin data")
+            }
         }
+        dest.parentFile?.fsync()
         old.deleteRecursively()
     }
 
@@ -153,5 +165,32 @@ internal class PluginBackup(
         const val DATA = "data"
         const val IDLE_WAIT_MS = 2_000L
         const val RESERVED_BYTES = 64L * 1024 * 1024
+    }
+}
+
+/** Remembers the last bytes read, to recognise the record that ends every complete zip file. */
+private class TailInputStream(input: InputStream) : FilterInputStream(input) {
+    private var tail = ByteArray(0)
+
+    override fun read(): Int {
+        val one = ByteArray(1)
+        return if (read(one, 0, 1) < 0) -1 else one[0].toInt() and 0xFF
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        val n = super.read(b, off, len)
+        if (n > 0) tail = (tail + b.copyOfRange(off + maxOf(0, n - TRAILER), off + n)).takeLast(TRAILER).toByteArray()
+        return n
+    }
+
+    /** Reads to the end first. Backups have no zip comment, so the trailer is exactly the last 22 bytes. */
+    fun endsWithZipTrailer(): Boolean {
+        val buf = ByteArray(DEFAULT_BUFFER_SIZE)
+        do { val n = read(buf, 0, buf.size) } while (n >= 0)
+        return tail.size == TRAILER && tail.copyOf(4).contentEquals(byteArrayOf(0x50, 0x4B, 5, 6))
+    }
+
+    private companion object {
+        const val TRAILER = 22
     }
 }

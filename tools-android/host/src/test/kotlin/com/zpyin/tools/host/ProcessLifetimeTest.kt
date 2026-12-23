@@ -1,5 +1,17 @@
 package com.zpyin.tools.host
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -38,6 +50,32 @@ class ProcessLifetimeTest {
         runQueued()
         assertEquals(0, exits)
         lifetime.release(exitWhenIdle = true) // task finished
+        runQueued()
+        assertEquals(1, exits)
+    }
+
+    @Test
+    fun closedScreenHoldsTheProcessUntilItsLastWriteIsDone() = runBlocking {
+        val written = CompletableDeferred<Unit>()
+        val screen = CoroutineScope(coroutineContext + Job())
+        screen.launch(start = CoroutineStart.UNDISPATCHED) {
+            try { awaitCancellation() } finally { withContext(NonCancellable) { written.await() } }
+        }
+        lifetime.acquire()
+        screen.cancel()
+        val release = launch { lifetime.releaseAfter(screen.coroutineContext.job, exitWhenIdle = true) }
+        repeat(5) { yield() }
+        assertEquals(0, queued.size)
+        written.complete(Unit)
+        release.join()
+        runQueued()
+        assertEquals(1, exits)
+    }
+
+    @Test
+    fun workThatNeverEndsIsGivenUpAfterTheLimit() = runBlocking {
+        lifetime.acquire()
+        lifetime.releaseAfter(Job(), exitWhenIdle = true, maxWaitMs = 20)
         runQueued()
         assertEquals(1, exits)
     }

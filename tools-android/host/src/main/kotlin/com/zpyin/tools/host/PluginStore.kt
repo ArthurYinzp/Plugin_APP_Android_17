@@ -6,7 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.net.Uri
 import android.os.Build
 import androidx.annotation.WorkerThread
@@ -42,7 +42,7 @@ internal class PluginStore(
     private val root by lazy { PluginLayout.pluginsDir(context) }
     private val cache = HashMap<String, CachedInfo>()
 
-    private class CachedInfo(val metaTime: Long, val iconTime: Long, val info: PluginInfo)
+    private class CachedInfo(val metaTime: Long, val iconTime: Long, val iconPx: Int, val info: PluginInfo)
 
     private val isDebuggable: Boolean
         get() = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
@@ -95,13 +95,14 @@ internal class PluginStore(
         val activeIds = dirs.mapTo(HashSet(dirs.size)) { it.name }
         cache.keys.retainAll(activeIds)
         return dirs
-            .mapNotNull(::readInfo)
+            .map(::readInfo)
             .sortedWith { a, b -> collator.compare(a.label, b.label) }
     }
 
     /**
      * The process can die mid-import (callers hold the import lock, so nothing is in flight here):
-     * ".<id>.old" without "<id>" is restored, every other leftover (".<id>.new", temp copies) is removed.
+     * ".<id>.old" without "<id>" is restored, every other leftover (".<id>.new", ".<id>.del", temp copies)
+     * is removed.
      * Plugin data uses the same names while a backup is being restored.
      */
     internal fun recoverInterrupted() {
@@ -140,9 +141,10 @@ internal class PluginStore(
         }
     }
 
-    /** Copies a bounded stream into a private cache temp file before verification to prevent TOCTOU and OOM/disk abuse. */
+    /** Copies a bounded stream into a private temp file before verification to prevent TOCTOU and OOM/disk abuse. */
     private fun importFromStream(open: () -> InputStream?): Pair<Boolean, String> {
-        val tmp = File.createTempFile("import", ".apk", context.cacheDir)
+        root.mkdirs()
+        val tmp = File.createTempFile(".import", ".apk", root)
         return try {
             val size = open()?.use { input ->
                 tmp.outputStream().use { input.copyToBounded(it, MAX_BYTES + 1) }
@@ -159,13 +161,21 @@ internal class PluginStore(
         }
     }
 
+    /**
+     * Returns whether everything is gone. Both directories are renamed away before deleting, so an
+     * interruption leaves no half plugin and no orphaned data, only leftovers for [recoverInterrupted].
+     */
     @WorkerThread
-    fun remove(id: String) {
+    fun remove(id: String): Boolean {
         require(PluginContract.ID_PATTERN.matches(id))
         closePlugin(id)
         cache.remove(id)
-        File(root, id).deleteRecursively()
-        PluginLayout.dataDir(context, id).deleteRecursively()
+        val trash = listOf(PluginLayout.dataDir(context, id), File(root, id)).filter { it.exists() }.map { dir ->
+            val target = File(dir.parentFile, ".$id.del").apply { deleteRecursively() }
+            if (!dir.renameTo(target)) return false
+            target
+        }
+        return trash.map { it.deleteRecursively() }.all { it }
     }
 
     /**
@@ -182,7 +192,7 @@ internal class PluginStore(
         PluginProcess.awaitExit(CLOSE_WAIT_MS, pluginAlive)
     }
 
-    /** Verifies and installs [apk]; the caller holds the import lock. */
+    /** Verifies and installs [apk], which is moved away on success; the caller holds the import lock. */
     @WorkerThread
     internal fun importPackage(apk: File): Pair<Boolean, String> {
         val pkg = packages.read(apk) ?: return false to text(R.string.import_bad_apk)
@@ -205,24 +215,27 @@ internal class PluginStore(
         when (PluginLayout.compatibility(api, libs, hostLibs)) {
             Compatibility.API -> return false to text(R.string.import_incompatible, api)
             Compatibility.LIBRARIES -> return false to text(R.string.import_libs_mismatch)
-            Compatibility.OK -> Unit
+            else -> Unit
         }
 
+        // Read everything from the package before it is moved.
         val label = pkg.label()
         val description = pkg.description()
+        val iconPx = (96 * context.resources.displayMetrics.density).roundToInt()
+        val icon = runCatching { pkg.icon(iconPx) }.getOrNull() // without one the list shows a letter tile
 
         val stage = File(root, ".$id.new").apply { deleteRecursively(); mkdirs() }
         try {
             val target = File(stage, PluginLayout.APK)
-            apk.copyTo(target)
+            if (!apk.renameTo(target)) apk.copyTo(target, overwrite = true)
             check(target.setReadOnly())
-            extractNativeLibs(target, File(stage, PluginLayout.LIB))
-            val iconPx = (96 * context.resources.displayMetrics.density).roundToInt()
-            runCatching {
-                File(stage, PluginLayout.ICON).outputStream().use {
-                    pkg.icon(iconPx).compress(Bitmap.CompressFormat.PNG, 100, it)
-                }
-            }.onFailure { File(stage, PluginLayout.ICON).delete() } // the list falls back to a letter tile
+            if (!extractNativeLibs(target, File(stage, PluginLayout.LIB))) {
+                stage.deleteRecursively()
+                return false to text(R.string.import_no_abi)
+            }
+            icon?.let { bitmap ->
+                File(stage, PluginLayout.ICON).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            }
             PluginLayout.writeMeta(
                 File(stage, PluginLayout.META),
                 PluginMeta(
@@ -234,6 +247,7 @@ internal class PluginStore(
                     libs = libs,
                 ),
             )
+            stage.fsyncTree()
             val dest = File(root, id)
             val old = File(root, ".$id.old").apply { deleteRecursively() }
             val replacing = dest.exists()
@@ -247,6 +261,7 @@ internal class PluginStore(
                 if (replacing && !dest.exists() && old.exists()) old.renameTo(dest)
                 throw e
             }
+            root.fsync() // the old version goes only once the new one is safely in place
             cache.remove(id)
             old.deleteRecursively()
         } catch (e: Exception) {
@@ -256,15 +271,17 @@ internal class PluginStore(
         return true to text(R.string.installed, label)
     }
 
-    /** Null for a missing or unreadable entry, so one damaged plugin can't break the list. */
-    private fun readInfo(dir: File): PluginInfo? = runCatching {
+    /** A plugin that can't be read is listed as damaged, so the user can remove it or import it again. */
+    private fun readInfo(dir: File): PluginInfo = runCatching {
         val metaFile = File(dir, PluginLayout.META)
-        if (!metaFile.isFile) return null
+        check(metaFile.isFile && File(dir, PluginLayout.APK).isFile)
         val iconFile = File(dir, PluginLayout.ICON)
+        val iconPx = (ICON_DP * context.resources.displayMetrics.density).roundToInt()
         val metaTime = metaFile.lastModified()
         val iconTime = if (iconFile.isFile) iconFile.lastModified() else 0L
-        cache[dir.name]?.takeIf { it.metaTime == metaTime && it.iconTime == iconTime }?.let { return it.info }
+        cache[dir.name]?.takeIf { it.metaTime == metaTime && it.iconTime == iconTime && it.iconPx == iconPx }?.let { return it.info }
         val meta = PluginLayout.readMeta(metaFile)
+        check(meta.entry.isNotEmpty())
         val info = PluginInfo(
             id = dir.name,
             label = meta.label.ifEmpty { dir.name },
@@ -272,10 +289,17 @@ internal class PluginStore(
             version = meta.version,
             api = meta.api,
             compatibility = PluginLayout.compatibility(meta.api, meta.libs, hostLibs),
-            icon = if (iconTime != 0L) BitmapFactory.decodeFile(iconFile.path)?.asImageBitmap()?.also { it.prepareToDraw() } else null,
+            icon = if (iconTime != 0L) decodeIcon(iconFile, iconPx) else null,
         )
-        cache[dir.name] = CachedInfo(metaTime, iconTime, info)
+        cache[dir.name] = CachedInfo(metaTime, iconTime, iconPx, info)
         info
+    }.getOrElse {
+        PluginInfo(dir.name, label = dir.name, description = "", version = "", api = 0, Compatibility.DAMAGED, icon = null)
+    }
+
+    private fun decodeIcon(file: File, sizePx: Int) = runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, _, _ -> decoder.setTargetSize(sizePx, sizePx) }
+            .asImageBitmap()
     }.getOrNull()
 
     private fun text(id: Int, vararg args: Any) = context.getString(id, *args)
@@ -283,23 +307,26 @@ internal class PluginStore(
     companion object {
         /** Upper bound for an imported package, so a wrong file can't fill the storage. */
         const val MAX_BYTES = 200L * 1024 * 1024
-        private const val CLOSE_WAIT_MS = 3_000L
+        /** Longer than a closing plugin may take to finish its writes. */
+        private const val CLOSE_WAIT_MS = ProcessLifetime.MAX_WAIT_MS + 1_000L
         /** Upper bound for extracted native libraries, protecting against zip bombs. */
         const val MAX_NATIVE_BYTES = 128L * 1024 * 1024
 
         /**
          * Extracts .so files for the preferred ABI only; entries containing subpaths are skipped.
+         * Returns false if the package has native libraries, but none for this device.
          * Android 17 (API 37) Safer DCL enforces read-only permissions on dynamically loaded native libraries.
          */
         internal fun extractNativeLibs(
             apk: File,
             dir: File,
-            supportedAbis: Array<String> = Build.SUPPORTED_ABIS,
+            supportedAbis: Array<String> = Build.SUPPORTED_64_BIT_ABIS,
             maxBytes: Long = MAX_NATIVE_BYTES,
-        ) {
+        ): Boolean {
             ZipFile(apk).use { zip ->
                 val entries = zip.entries().toList()
-                val abi = supportedAbis.firstOrNull { a -> entries.any { it.name.startsWith("lib/$a/") } } ?: return
+                if (entries.none { it.name.startsWith("lib/") && it.name.endsWith(".so") }) return true
+                val abi = supportedAbis.firstOrNull { a -> entries.any { it.name.startsWith("lib/$a/") } } ?: return false
                 dir.mkdirs()
                 var totalBytes = 0L
                 for (e in entries) {
@@ -315,6 +342,7 @@ internal class PluginStore(
                     check(libFile.setReadOnly()) { "Failed to mark native library read-only: $name" }
                 }
             }
+            return true
         }
     }
 }

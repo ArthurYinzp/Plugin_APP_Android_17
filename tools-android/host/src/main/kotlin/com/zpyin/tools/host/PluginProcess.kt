@@ -5,14 +5,16 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** Process-wide state of the :plugin process: how long it lives and which plugin a crash belongs to. */
 internal object PluginProcess {
     private val mainHandler = Handler(Looper.getMainLooper())
 
     /**
-     * Plugin screens and the running task each hold the process. The exit delay lets ActivityThread
-     * finish reporting activityDestroyed to AMS and brief in-flight plugin writes finish.
+     * Plugin screens (until their coroutines have ended) and the running task each hold the process.
+     * The exit delay lets ActivityThread finish reporting activityDestroyed to AMS.
      */
     val lifetime = ProcessLifetime(
         schedule = { mainHandler.postDelayed(it, 250L) },
@@ -97,5 +99,19 @@ internal class ProcessLifetime(
             cancel(exitTask)
             schedule(exitTask)
         }
+    }
+
+    /**
+     * Releases a closed screen once [work], its cancelled scope, has really ended (NonCancellable writes
+     * included), but after [maxWaitMs] at the latest. Opening a plugin meanwhile doesn't have to wait.
+     */
+    suspend fun releaseAfter(work: Job, exitWhenIdle: Boolean, maxWaitMs: Long = MAX_WAIT_MS, onDone: () -> Unit = {}) {
+        withTimeoutOrNull(maxWaitMs) { work.join() }
+        onDone()
+        release(exitWhenIdle)
+    }
+
+    companion object {
+        const val MAX_WAIT_MS = 5_000L
     }
 }

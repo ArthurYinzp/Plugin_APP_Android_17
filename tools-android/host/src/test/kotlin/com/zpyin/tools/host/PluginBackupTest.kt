@@ -12,6 +12,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowBuild
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
@@ -31,6 +32,7 @@ class PluginBackupTest {
         app = RuntimeEnvironment.getApplication()
         store = PluginStore(app, FakePackages(), pluginAlive = { false })
         backup = PluginBackup(app, store, pluginAlive = { false })
+        ShadowBuild.setSupported64BitAbis(arrayOf("arm64-v8a"))
     }
 
     private fun data(id: String, path: String) = File(PluginLayout.dataDir(app, id), path)
@@ -105,6 +107,31 @@ class PluginBackupTest {
         write("one", "state.txt", "current")
         assertTrue(runCatching { backup.read(file.copyOf(file.size / 3).inputStream()) }.isFailure)
         assertEquals("current", data("one", "state.txt").readText())
+    }
+
+    /** Every entry is intact, only the zip's own directory is missing: reading alone would not notice. */
+    @Test
+    fun backupCutOffBetweenEntriesChangesNothing() {
+        install("one"); write("one", "state.txt", "old")
+        val file = ByteArrayOutputStream().also(backup::write).toByteArray()
+        write("one", "state.txt", "current")
+        val directory = String(file, Charsets.ISO_8859_1).indexOf("PK\u0001\u0002")
+        assertTrue(directory > 0)
+        assertTrue(runCatching { backup.read(file.copyOf(directory).inputStream()) }.isFailure)
+        assertTrue(runCatching { backup.read(file.copyOf(file.size - 1).inputStream()) }.isFailure)
+        assertEquals("current", data("one", "state.txt").readText())
+    }
+
+    @Test
+    fun damagedPluginsAreSkippedAndNamed() {
+        install("one"); install("two")
+        File(PluginLayout.pluginDir(app, "two"), PluginLayout.APK).delete()
+        val target = tmp.newFile()
+        val message = backup.export(Uri.fromFile(target))
+        assertTrue(message, message.contains("Skipped, damaged: two"))
+        store.remove("one"); store.remove("two")
+        backup.restore(Uri.fromFile(target))
+        assertEquals(listOf("one"), store.list().map { it.id })
     }
 
     @Test

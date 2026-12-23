@@ -11,6 +11,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.shadows.ShadowBuild
 import java.io.File
 
 /** The import path after the system has parsed a package: identity, signature, versions, replacement. */
@@ -26,6 +27,7 @@ class PluginImportTest {
     fun setUp() {
         app = RuntimeEnvironment.getApplication()
         store = PluginStore(app, FakePackages(), pluginAlive = { false })
+        ShadowBuild.setSupported64BitAbis(arrayOf("arm64-v8a"))
     }
 
     private fun import(pkg: File) = store.importPackage(pkg)
@@ -101,6 +103,24 @@ class PluginImportTest {
         assertEquals("saved", data.readText())
         val leftovers = PluginLayout.pluginsDir(app).list().orEmpty().filter { it.startsWith(".") }
         assertTrue(leftovers.isEmpty())
+    }
+
+    @Test
+    fun nativeCodeForOtherProcessorsOnlyIsRejectedAndKeepsTheInstalledVersion() {
+        assertTrue(import(fakePackage(pkg(), version = "1.0.0")).first)
+        ShadowBuild.setSupported64BitAbis(arrayOf("x86_64"))
+        assertFalse(import(fakePackage(pkg(), version = "2.0.0")).first)
+        assertEquals("1.0.0", store.list().single().version)
+        assertEquals(listOf("demo"), PluginLayout.pluginsDir(app).list().orEmpty().toList())
+    }
+
+    @Test
+    fun importMovesThePackageInsteadOfCopyingIt() {
+        val file = fakePackage(File(PluginLayout.pluginsDir(app).apply { mkdirs() }, ".importtest.apk"))
+        val bytes = file.readBytes()
+        assertTrue(import(file).first)
+        assertFalse(file.exists())
+        assertTrue(bytes.contentEquals(File(PluginLayout.pluginDir(app, "demo"), PluginLayout.APK).readBytes()))
     }
 
     @Test

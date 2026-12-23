@@ -46,9 +46,9 @@ interface PluginHost {
     val storageDir: File
 
     /**
-     * Scope tied to the plugin screen (cancelled on destroy, after which the :plugin process exits
-     * ~250 ms later). Move heavy work to Dispatchers.Default and use NonCancellable only for brief
-     * atomic writes during pause/close.
+     * Scope tied to the plugin screen, cancelled on destroy. The :plugin process stays until every
+     * coroutine in it has ended, NonCancellable ones included, but at most about 5 seconds. Move heavy
+     * work to Dispatchers.Default and use NonCancellable only for brief atomic writes during pause/close.
      */
     val scope: CoroutineScope
 

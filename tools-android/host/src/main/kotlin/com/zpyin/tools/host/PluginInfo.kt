@@ -17,8 +17,11 @@ data class PluginInfo(
     val compatible: Boolean get() = compatibility == Compatibility.OK
 }
 
-/** Whether this host can run a plugin, and if not, why. */
-enum class Compatibility { OK, API, LIBRARIES }
+/** Whether this host can run a plugin, and if not, why. DAMAGED: files are missing or unreadable. */
+enum class Compatibility { OK, API, LIBRARIES, DAMAGED }
+
+/** Size of a plugin icon in the list, in dp; icons are decoded at exactly this size. */
+internal const val ICON_DP = 52
 
 @Immutable
 data class HostState(

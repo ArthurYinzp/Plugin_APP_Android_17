@@ -80,17 +80,19 @@ class PluginStoreTest {
     }
 
     @Test
-    fun listSortsSkipsDamagedAndUpdatesCacheOnMtimeChange() {
+    fun listSortsShowsDamagedAndUpdatesCacheOnMtimeChange() {
         writeFakePlugin("zeta", label = "Zeta", version = "1.0.0", api = 1)
         writeFakePlugin("alpha", label = "Alpha", version = "2.0.0", api = 1)
-        // Damaged directory without plugin.properties should be ignored
+        // Damaged directory without plugin.properties stays visible, so it can be removed
         File(PluginLayout.pluginsDir(app), "broken").mkdirs()
         // Directory with invalid ID should be ignored
         File(PluginLayout.pluginsDir(app), "InvalidID").mkdirs()
 
         val first = store.list()
-        assertEquals(listOf("alpha", "zeta"), first.map { it.id })
-        assertEquals(listOf("Alpha", "Zeta"), first.map { it.label })
+        assertEquals(listOf("alpha", "broken", "zeta"), first.map { it.id })
+        assertEquals(listOf("Alpha", "broken", "Zeta"), first.map { it.label })
+        assertEquals(listOf(true, false, true), first.map { it.compatible })
+        assertEquals(Compatibility.DAMAGED, first[1].compatibility)
 
         // Unchanged mtime returns cached PluginInfo instances
         val second = store.list()
@@ -120,6 +122,10 @@ class PluginStoreTest {
         // Case 3: .baz.new staging leftover -> delete
         val bazNew = File(root, ".baz.new").apply { mkdirs() }
 
+        // Interrupted removal and an import that never finished -> delete
+        val barDel = File(root, ".bar.del").apply { mkdirs() }
+        val importTmp = File(root, ".import123.apk").apply { writeText("junk") }
+
         // Case 4: stale temp APK in cacheDir -> delete
         val staleTmp = File(app.cacheDir, "import12345.apk").apply { writeText("junk") }
 
@@ -129,6 +135,8 @@ class PluginStoreTest {
         assertFalse(fooOld.exists())
         assertFalse(barOld.exists())
         assertFalse(bazNew.exists())
+        assertFalse(barDel.exists())
+        assertFalse(importTmp.exists())
         assertFalse(staleTmp.exists())
     }
 
@@ -148,6 +156,29 @@ class PluginStoreTest {
         assertNotNull(closeIntent)
         assertEquals("sample", closeIntent!!.getStringExtra(PluginLayout.EXTRA_ID))
         assertEquals(app.packageName, closeIntent.`package`)
+    }
+
+    @Test
+    fun missingPackageCountsAsDamagedAndCanBeRemoved() {
+        writeFakePlugin("demo", label = "Demo", version = "1.0.0", api = 1)
+        assertTrue(store.list().single().compatible)
+        File(PluginLayout.pluginDir(app, "demo"), PluginLayout.APK).delete()
+        assertEquals(Compatibility.DAMAGED, store.list().single().compatibility)
+        assertTrue(store.remove("demo"))
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
+    fun removeReportsWhenFilesStay() {
+        writeFakePlugin("demo", label = "Demo", version = "1.0.0", api = 1)
+        val root = PluginLayout.pluginsDir(app)
+        assertTrue(root.setWritable(false))
+        try {
+            assertFalse(store.remove("demo"))
+        } finally {
+            root.setWritable(true)
+        }
+        assertEquals("demo", store.list().single().id)
     }
 
     @Test(expected = IllegalArgumentException::class)
@@ -193,7 +224,8 @@ class PluginStoreTest {
         }
 
         val outDir = tmp.newFolder("libs")
-        PluginStore.extractNativeLibs(apk, outDir, supportedAbis = arrayOf("arm64-v8a", "armeabi-v7a"))
+        assertTrue(PluginStore.extractNativeLibs(apk, outDir, supportedAbis = arrayOf("arm64-v8a", "armeabi-v7a")))
+        assertFalse(PluginStore.extractNativeLibs(apk, tmp.newFolder("none"), supportedAbis = arrayOf("riscv64")))
 
         val extracted = outDir.listFiles().orEmpty().map { it.name }
         assertEquals(listOf("libengine.so"), extracted)
@@ -225,12 +257,13 @@ class PluginStoreTest {
         val nonApk = tmp.newFile("bad.tplug").apply { writeText("not a zip") }
         val (ok, _) = store.import(Uri.fromFile(nonApk))
         assertFalse(ok)
-        val leftover = app.cacheDir.listFiles { f -> f.name.startsWith("import") && f.name.endsWith(".apk") }.orEmpty()
+        val leftover = PluginLayout.pluginsDir(app).listFiles().orEmpty()
         assertTrue("Temp file should be cleaned up", leftover.isEmpty())
     }
 
     private fun writeFakePlugin(id: String, label: String, version: String, api: Int) {
         val dir = PluginLayout.pluginDir(app, id).apply { mkdirs() }
+        File(dir, PluginLayout.APK).writeText("apk")
         PluginLayout.writeMeta(
             File(dir, PluginLayout.META),
             PluginMeta(label = label, description = "desc", version = version, api = api, entry = ".Entry"),
