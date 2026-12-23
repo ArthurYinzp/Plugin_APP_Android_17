@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_name">Sample</string>
+    <string name="plugin_desc">Empty plugin template that verifies the whole path: import, on-demand loading and release on close.</string>
+    <string name="close">Close</string>
+</resources>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Axiom: a radical sign over a stroke-drawn x on an indigo tile. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#4F46E5" android:pathData="M34,28h40a6,6 0,0 1,6 6v40a6,6 0,0 1,-6 6h-40a6,6 0,0 1,-6 -6v-40a6,6 0,0 1,6 -6z" />
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.5" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M35,57 L41,54 L48,70 L57,40 L73,40" />
+    <path android:strokeColor="#67D4EA" android:strokeWidth="4.5" android:strokeLineCap="round"
+        android:pathData="M59,50 L71,64 M71,50 L59,64" />
+</vector>

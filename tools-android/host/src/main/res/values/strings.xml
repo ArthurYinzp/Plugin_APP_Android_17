@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Tools</string>
+    <string name="import_plugin">Import plugin</string>
+    <string name="empty_title">No plugins yet</string>
+    <string name="empty">Import a plugin package to get started. Plugins live inside Tools and are never installed on your system.</string>
+    <plurals name="plugin_count">
+        <item quantity="one">%d plugin · loaded only when opened</item>
+        <item quantity="other">%d plugins · loaded only when opened</item>
+    </plurals>
+    <string name="needs_update">Needs update · plugin API %1$d, supported %2$d–%3$d</string>
+    <string name="remove">Remove</string>
+    <string name="cancel">Cancel</string>
+    <string name="more">More options</string>
+    <string name="remove_title">Remove “%1$s”?</string>
+    <string name="remove_body">The plugin and all of its data will be deleted.</string>
+    <string name="open_failed">Couldn’t open plugin: %1$s</string>
+    <string name="import_bad_apk">Not a valid plugin package</string>
+    <string name="import_bad_signature">Signature doesn’t match Tools. Import rejected.</string>
+    <string name="import_not_plugin">This file isn’t a Tools plugin</string>
+    <string name="import_incompatible">This version of Tools doesn’t support plugin API %1$d</string>
+    <string name="import_failed">Import failed: %1$s</string>
+    <string name="import_too_large">Plugin package is larger than %1$d MB</string>
+    <string name="operation_failed">Something went wrong: %1$s</string>
+    <string name="installed">Imported %1$s</string>
+    <string name="uninstalled">Removed %1$s</string>
+    <string name="crash_title">“%1$s” crashed</string>
+    <string name="crash_body">The plugin stopped unexpectedly. Tools itself is unaffected.</string>
+    <string name="crash_details">Details</string>
+    <string name="ok">OK</string>
+</resources>

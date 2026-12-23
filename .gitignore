@@ -1,0 +1,17 @@
+# Build outputs, signing keys and packaged plugins stay out of version control
+Claude outputs/
+.idea/
+.DS_Store
+build/
+.gradle/
+.kotlin/
+local.properties
+*.iml
+*.apk
+*.tplug
+# Signing config and keys are never committed
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pem

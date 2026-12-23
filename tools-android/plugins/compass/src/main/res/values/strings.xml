@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_name">Compass</string>
+    <string name="plugin_desc">Magnetic compass with tilt compensation and calibration hint</string>
+    <string name="close">Close</string>
+    <string name="magnetic_north">Magnetic north</string>
+    <string name="calibrate">Calibrate: move the device in a figure 8</string>
+    <string name="no_sensor">No compass sensor on this device</string>
+</resources>
