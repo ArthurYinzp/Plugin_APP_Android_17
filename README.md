@@ -192,6 +192,8 @@ if (host.requestPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permissio
 | 宿主后台 CPU 占用 | 0 |
 | 插件关闭后残留进程 / 工作 | 0 |
 
+以上是目标，不是实测结果。宿主当前版本为 1.2.1，只通过了 JVM 单元测试、lint 和 release 构建，性能、功耗和真机行为还没有测量。
+
 ---
 
 ## 7. 测量方法
