@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_name">Colab</string>
+    <string name="plugin_desc">Opens Google Colab in a browser tab and keeps your notebook links at hand</string>
+    <string name="close">Close</string>
+    <string name="new_notebook">New notebook</string>
+    <string name="new_notebook_hint">Start with an empty one</string>
+    <string name="open_colab">Open Colab</string>
+    <string name="open_colab_hint">Recent, Drive and upload</string>
+    <string name="github">GitHub</string>
+    <string name="github_hint">Open from a repository</string>
+    <string name="plans">Compute units</string>
+    <string name="plans_hint">Plans and purchases</string>
+    <string name="saved">Saved notebooks</string>
+    <string name="add">Add link</string>
+    <string name="empty">Add a Colab, Drive or GitHub notebook link to open it from here with one tap.</string>
+    <string name="link">Link</string>
+    <string name="name">Name</string>
+    <string name="paste">Paste</string>
+    <string name="bad_link">Not a Colab, Drive or GitHub notebook link</string>
+    <string name="save">Save</string>
+    <string name="cancel">Cancel</string>
+    <string name="edit">Rename</string>
+    <string name="copy">Copy link</string>
+    <string name="remove">Remove</string>
+    <string name="removed">Notebook link removed</string>
+    <string name="undo">Undo</string>
+    <string name="more">More</string>
+    <string name="no_browser">No browser found on this device</string>
+    <string name="save_failed">Could not save your notebook links</string>
+</resources>
