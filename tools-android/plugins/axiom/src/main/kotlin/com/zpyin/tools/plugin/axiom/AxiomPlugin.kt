@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -126,7 +128,7 @@ class AppState(val dir: File, scope: CoroutineScope) {
     val graph = GraphState(store, scope, env)
     val linear = LinearState(store, scope, env)
     val stats = StatsState(store, scope, env)
-    val dist = DistState(scope, env)
+    val dist = DistState(store, scope, env)
     val table = TableState(store, scope, env)
     val units = UnitsState(scope, env)
     val sheet = SheetState(store, scope, env)
@@ -147,7 +149,7 @@ class AppState(val dir: File, scope: CoroutineScope) {
         stats.load()
         table.load()
         sheet.load()
-        dist.compute()
+        dist.load()
     }
 
     /** Commits pending edits so pausing or closing never loses typed input. */
@@ -173,7 +175,21 @@ class AppState(val dir: File, scope: CoroutineScope) {
         if (mode == Mode.SHEET) sheet.commit()
         linear.active = null
         mode = m
-        if (m == Mode.GRAPH) graph.scheduleCompute(0)
+        refresh()
+    }
+
+    /** Brings the visible mode up to date with the angle unit and the variables, which other modes can change. */
+    fun refresh() {
+        linear.invalidate()
+        when (mode) {
+            Mode.GRAPH -> graph.scheduleCompute(0)
+            Mode.STATS -> stats.recompute()
+            Mode.DIST -> dist.compute()
+            Mode.UNITS -> units.compute()
+            Mode.SHEET -> sheet.recalc()
+            Mode.TABLE -> table.refresh()
+            Mode.CALC, Mode.MATRIX, Mode.VECTOR -> Unit // computed on "="
+        }
     }
 
     /** Tapping a history line reopens it where it was computed. */
@@ -260,9 +276,9 @@ private fun AxiomApp(app: AppState, onClose: () -> Unit) {
             }
         }
     }
-    if (settingsOpen) SettingsDialog(app.calc.settings, app.calc::update) { settingsOpen = false }
-    if (varsOpen) VariablesDialog(app.calc, onInsert = { name -> app.target().act(Action.Var(name)) }) { varsOpen = false }
-    if (system > 0) SystemDialog(system, app.calc::solveSystem) { system = 0 }
+    if (settingsOpen) SettingsDialog(app.calc.settings, { app.calc.update(it); app.refresh() }) { settingsOpen = false }
+    if (varsOpen) VariablesDialog(app.calc, onInsert = { name -> app.target().act(Action.Var(name)) }) { varsOpen = false; app.refresh() }
+    if (system > 0) SystemDialog(system, app.calc.systemCells(system), app.calc::solveSystem) { system = 0 }
 }
 
 @Composable
@@ -358,8 +374,11 @@ private fun ModeStrip(app: AppState, compact: Boolean = false) {
         for (m in Mode.entries) {
             val on = app.mode == m
             val source = remember { MutableInteractionSource() }
+            // The last mode reopens on start and history can switch modes: keep the current one in view.
+            val view = remember { BringIntoViewRequester() }
+            LaunchedEffect(on) { if (on) view.bringIntoView() }
             Row(
-                Modifier.pressable(source).height(if (compact) 34.dp else 40.dp).clip(RoundedCornerShape(50))
+                Modifier.bringIntoViewRequester(view).pressable(source).height(if (compact) 34.dp else 40.dp).clip(RoundedCornerShape(50))
                     .background(if (on) Palette.accentSoft else Palette.func)
                     .clickable(source, null, role = Role.Tab) { app.select(m) }
                     .padding(horizontal = if (compact) 11.dp else 14.dp),
@@ -380,7 +399,7 @@ private fun ModeContent(app: AppState, wide: Boolean, phoneHistory: Boolean, onR
         val m = Modifier.fillMaxSize()
         when (mode) {
             Mode.CALC -> CalcContent(app, wide, phoneHistory, onRecallDone, m)
-            Mode.GRAPH -> GraphScreen(app.graph, options, wide, m)
+            Mode.GRAPH -> GraphScreen(app.graph, options, wide, m, onAngle = { app.calc.cycleAngle(); app.refresh() })
             Mode.MATRIX -> LinearScreen(app.linear, vector = false, options, wide, m)
             Mode.VECTOR -> LinearScreen(app.linear, vector = true, options, wide, m)
             Mode.STATS -> StatsScreen(app.stats, options, wide, m)

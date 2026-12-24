@@ -134,17 +134,22 @@ object Stats {
         xs.indices.sumOf { xs[it] * xs[it] * ys[it] * fs[it] },
     )
 
-    /** Least squares y = A + Bx with r. */
+    /** How many different values have a positive frequency. */
+    private fun distinct(v: List<Double>, fs: List<Double>) = v.indices.filter { fs[it] > 0 }.map { v[it] + 0.0 }.distinct().size
+
+    /** Least squares y = A + Bx with r, on centred data: raw sums lose everything for x like 2026 or 1e9. */
     private fun line(xs: List<Double>, ys: List<Double>, fs: List<Double>): Triple<Double, Double, Double> {
-        val s = sums(xs, ys, fs)
-        val sxx = s.sxx - s.sx * s.sx / s.n
-        val syy = s.syy - s.sy * s.sy / s.n
-        val sxy = s.sxy - s.sx * s.sy / s.n
-        if (s.n < 2 || sxx <= 1e-300) throw MathError()
+        val n = fs.sum()
+        if (n < 2 || distinct(xs, fs) < 2) throw MathError()
+        val mx = xs.indices.sumOf { xs[it] * fs[it] } / n
+        val my = ys.indices.sumOf { ys[it] * fs[it] } / n
+        val sxx = xs.indices.sumOf { (xs[it] - mx) * (xs[it] - mx) * fs[it] }
+        val syy = xs.indices.sumOf { (ys[it] - my) * (ys[it] - my) * fs[it] }
+        val sxy = xs.indices.sumOf { (xs[it] - mx) * (ys[it] - my) * fs[it] }
+        if (!(sxx > 0)) throw MathError()
         val b = sxy / sxx
-        val a = (s.sy - b * s.sx) / s.n
-        val r = if (syy <= 1e-300) Double.NaN else sxy / sqrt(sxx * syy)
-        return Triple(a, b, r)
+        val r = if (distinct(ys, fs) < 2 || !(syy > 0)) Double.NaN else (sxy / sqrt(sxx) / sqrt(syy)).coerceIn(-1.0, 1.0)
+        return Triple(my - b * mx, b, r)
     }
 
     fun fit(model: Model, xs: List<Double>, ys: List<Double>, fs: List<Double>): Fit {
@@ -175,13 +180,18 @@ object Stats {
                 line(xs.map { 1 / it }, ys, fs).let { (a, b, r) -> Fit(model, a, b, 0.0, r, r * r) }
             }
         }
+        need(fit.a.isFinite() && fit.b.isFinite() && fit.c.isFinite()) // e^a can overflow
         return fit
     }
 
     private fun quadratic(xs: List<Double>, ys: List<Double>, fs: List<Double>): Fit {
-        val s = sums(xs, ys, fs)
-        if (s.n < 3) throw MathError()
-        // Normal equations for a + bx + cx².
+        if (fs.sum() < 3 || distinct(xs, fs) < 3) throw MathError()
+        // Normal equations for y = α + βu + γu² with u = (x − mid) / h in −1..1, which keeps them well conditioned.
+        val used = xs.indices.filter { fs[it] > 0 }.map { xs[it] }
+        val mid = used.min() / 2 + used.max() / 2
+        val h = used.maxOf { abs(it - mid) }
+        val us = xs.map { (it - mid) / h }
+        val s = sums(us, ys, fs)
         val m = arrayOf(
             doubleArrayOf(s.n, s.sx, s.sxx, s.sy),
             doubleArrayOf(s.sx, s.sxx, s.sx3, s.sxy),
@@ -198,12 +208,15 @@ object Stats {
                 for (j in col until 4) m[i][j] -= f * m[col][j]
             }
         }
-        val a = m[0][3] / m[0][0]
-        val b = m[1][3] / m[1][1]
-        val c = m[2][3] / m[2][2]
+        val al = m[0][3] / m[0][0]
+        val be = m[1][3] / m[1][1]
+        val ga = m[2][3] / m[2][2]
+        val c = ga / h / h
+        val b = be / h - 2 * c * mid
+        val a = al - be / h * mid + c * mid * mid
         val mean = s.sy / s.n
-        val ssTot = s.syy - s.n * mean * mean
-        val ssRes = xs.indices.sumOf { (ys[it] - (a + b * xs[it] + c * xs[it] * xs[it])).pow(2) * fs[it] }
+        val ssTot = ys.indices.sumOf { (ys[it] - mean).pow(2) * fs[it] }
+        val ssRes = us.indices.sumOf { (ys[it] - (al + be * us[it] + ga * us[it] * us[it])).pow(2) * fs[it] }
         return Fit(Model.QUADRATIC, a, b, c, null, if (ssTot <= 0) 1.0 else 1 - ssRes / ssTot)
     }
 }

@@ -9,7 +9,7 @@ import java.io.IOException
 /** A text in English and Chinese; Chinese falls back to English. */
 internal data class Bi(val en: String, val zh: String)
 
-/** One page of the atlas. [level]: 3 = examined, 2 = named by the lecturers, null = not rated. */
+/** One page of the atlas. [level]: 3 = examined, 2 = named by the lecturers, 1 = background, 0 = not in the exam, null = not rated. */
 internal data class Topic(
     val course: String,
     val id: String,
@@ -25,9 +25,13 @@ internal data class Topic(
     val path get() = "$course/$file"
 }
 
-internal data class Chapter(val key: String, val title: Bi?, val topics: List<Topic>)
+/** [part] is the heading of a larger section that starts with this chapter, e.g. classic control. */
+internal data class Chapter(val key: String, val title: Bi?, val topics: List<Topic>, val part: Bi? = null) {
+    /** The title without the letter that English titles repeat ("A · Frequency response"). */
+    val name: Bi? = title?.let { Bi(it.en.removePrefix("$key · "), it.zh.removePrefix("$key · ")) }
+}
 
-internal data class Course(val code: String, val name: Bi, val chapters: List<Chapter>) {
+internal data class Course(val code: String, val name: Bi, val chapters: List<Chapter>, val about: Bi? = null) {
     val topics = chapters.flatMap { it.topics }
     private val byId = topics.associateBy { it.id }
 
@@ -80,8 +84,8 @@ internal data class Atlas(val courses: List<Course>) {
                         if (item.has("lv")) item.getInt("lv") else null, index,
                         needs[id].orEmpty().filter { it in ids && it != id }.distinct(),
                     )
-                })
-            })
+                }, group.optJSONArray("part")?.let(::bi))
+            }, json.optJSONArray("blurb")?.let(::bi))
         }
 
         private fun overlay(script: String): Map<String, List<String>> {

@@ -142,7 +142,7 @@ private fun ColumnScope.Converter(state: UnitsState, options: FormatOptions, onI
         LazyColumn {
             items(cat.units.size, key = { cat.units[it].symbol }) { i ->
                 val u = cat.units[i]
-                val v = state.si?.let { u.fromSi(it) }
+                val v = state.si?.let { Units.show(it, u) }
                 val on = i == state.from
                 Row(
                     Modifier.fillMaxWidth().background(if (on) Palette.accentSoft else Color.Transparent)

@@ -195,13 +195,15 @@ fun Plot(x: Axis, y: Axis, series: List<Series>, modifier: Modifier = Modifier, 
     )
 }
 
-/** Compact tick label. */
-fun tick(v: Double): String {
+/** Compact label with 6 significant digits, or as many as neighbours [step] apart need to differ. */
+fun tick(v: Double, step: Double = 0.0): String {
+    if (v == 0.0 || !v.isFinite()) return if (v == 0.0) "0" else "—"
     val a = abs(v)
-    return when {
-        v == 0.0 -> "0"
-        a >= 1e5 || a < 1e-3 -> String.format(java.util.Locale.ROOT, "%.0e", v).replace("e+0", "e").replace("e-0", "e−").replace("e+", "e").replace("-", "−")
-        a >= 100 -> String.format(java.util.Locale.ROOT, "%.0f", v).replace("-", "−")
-        else -> String.format(java.util.Locale.ROOT, "%.3f", v).trimEnd('0').trimEnd('.').replace("-", "−")
-    }
+    val digits = if (step > 0) (floor(log10(a)) - floor(log10(step)) + 2).toInt().coerceIn(2, 15) else 6
+    val b = java.math.BigDecimal(v).round(java.math.MathContext(digits)).stripTrailingZeros()
+    val text = if (a >= 1e5 || a < 1e-3) {
+        val e = b.precision() - b.scale() - 1
+        b.movePointLeft(e).stripTrailingZeros().toPlainString() + "e" + e
+    } else b.toPlainString()
+    return text.replace("-", "−")
 }

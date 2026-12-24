@@ -122,6 +122,7 @@ internal class FluidRenderer(private val debug: Boolean) : GLSurfaceView.Rendere
         screenW = max(1, width); screenH = max(1, height)
         rate = 0f
         last = 0L
+        ready = false // the old targets go first; nothing may draw into them if the new ones fail
         try {
             createFramebuffers()
             ready = true

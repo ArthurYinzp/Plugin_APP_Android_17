@@ -63,7 +63,7 @@ class ScreenTest {
         app = AppState(dir, CoroutineScope(Dispatchers.Main))
         activity.setContent {
             androidx.compose.runtime.LaunchedEffect(Unit) { app.load() }
-            ToolsTheme { KnowledgeMapUi(app, Pages(app.content.root, "", "", "")) {} }
+            KnowledgeMapUi(app, Pages(app.content.root, "", "", "")) {}
         }
         settle()
     }
@@ -129,15 +129,69 @@ class ScreenTest {
         app.turnTo(course.topics[3])
         app.back()
         assertEquals(Screen.InCourse(course.code), app.screen)
+        app.showList[course.code] = false
+        settle()
+        assertEquals("the map follows the reading", course.topics[3].id, camera.selected)
+        val shown = center(MapLayout(course).nodes.getValue(course.topics[3].id), activity.resources.displayMetrics.density) * camera.zoom + camera.pan
+        assertEquals(camera.viewport.width / 2, shown.x, 2f)
+        camera.selected = course.topics.maxBy { course.unlockedBy(it.id).size }.id
+        shoot("$prefix-map-hub")
+        val placed = app.moved.toMap()
+        app.resetMap(course)
+        assertTrue(app.moved.isEmpty())
+        app.message!!.undo!!()
+        assertEquals(placed, app.moved.toMap())
+        settle()
         app.go(Screen.Search)
         shoot("$prefix-search")
+        app.back()
+
+        // Language and look are reachable on every screen, act at once and are remembered.
+        app.choose(Lang.EN)
+        app.choose(if (prefix == "tablet") Look.LIGHT else Look.DARK)
+        shoot("$prefix-map-en-other-look")
+        app.showList[course.code] = true
+        shoot("$prefix-contents-en")
+        while (app.canGoBack) app.back()
+        shoot("$prefix-home-en")
+        val later = AppState(dir, CoroutineScope(Dispatchers.Main))
+        kotlinx.coroutines.runBlocking { later.load() }
+        assertEquals(Lang.EN, later.lang)
+        assertEquals(app.look, later.look)
+        settle() // state written last must not leave work for the next test's fresh main looper
     }
 
     @Test @Config(sdk = [37], qualifiers = "w390dp-h844dp-port-xhdpi")
     fun phone() = tour("phone")
 
+    @Test @Config(sdk = [37], qualifiers = "w844dp-h390dp-land-xhdpi")
+    fun phoneSideways() = tour("sideways")
+
     @Test @Config(sdk = [37], qualifiers = "w1280dp-h800dp-land-night-xhdpi")
     fun tablet() = tour("tablet")
+
+    /** The contents drawer of a lesson by touch. (Menus are not opened here: under Robolectric a Material menu never settles.) */
+    @Test @Config(sdk = [37], qualifiers = "w390dp-h844dp-port-xhdpi")
+    fun lessonHasContents() {
+        start()
+        val course = app.atlas!!.courses[0]
+        val lesson = Screen.Lesson(course.topics[1].key)
+        app.go(lesson)
+        settle()
+        val density = activity.resources.displayMetrics.density
+        touch(LIST_X * density to 30 * density)
+        shoot("phone-lesson-contents")
+        activity.onBackPressedDispatcher.onBackPressed()
+        settle()
+        assertEquals("only the drawer closes", lesson, app.screen)
+        touch(LIST_X * density to 30 * density)
+        touch(120 * density to 275 * density) // a page in the list
+        shoot("phone-lesson-picked")
+        assertTrue("another page is shown", app.screen is Screen.Lesson && app.screen != lesson)
+        app.back()
+        assertEquals("the page was turned, not opened on top", Screen.Home, app.screen)
+        settle()
+    }
 
     @Test @Config(sdk = [37], qualifiers = "w390dp-h844dp-port-xhdpi")
     fun nothingImported() {
@@ -145,5 +199,9 @@ class ScreenTest {
         assertNull(app.atlas)
         assertTrue(app.loaded)
         shoot("phone-empty")
+    }
+
+    private companion object {
+        const val LIST_X = 302f
     }
 }

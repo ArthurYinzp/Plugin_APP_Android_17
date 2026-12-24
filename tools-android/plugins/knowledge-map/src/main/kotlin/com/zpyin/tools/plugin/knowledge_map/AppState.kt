@@ -27,7 +27,10 @@ import java.io.File
 import java.io.IOException
 
 /** Same three choices as the atlas itself: titles in both with Chinese text, English only, Chinese only. */
-internal enum class Lang(val id: String, val label: String) { BOTH("both", "中英对照"), EN("en", "English"), ZH("zh", "中文") }
+internal enum class Lang(val id: String, val label: String, val short: String) { BOTH("both", "中英对照", "中英"), EN("en", "English", "EN"), ZH("zh", "中文", "中文") }
+
+/** Light or dark for the app and its lessons; [dark] is null when it follows the system. */
+internal enum class Look(val dark: Boolean?) { SYSTEM(null), LIGHT(false), DARK(true) }
 
 internal enum class Mark { GAP, KNOWN }
 
@@ -39,6 +42,9 @@ internal sealed interface Screen {
     /** An animation of the atlas on the whole screen; [path] is relative to its root. */
     data class Animation(val path: String) : Screen
 }
+
+/** A line for the snackbar, with a way back if [undo] is given. */
+internal class Message(val text: String, val undo: (() -> Unit)? = null)
 
 internal class AppState(private val dir: File, private val scope: CoroutineScope) {
     val content = ContentStore(dir)
@@ -52,9 +58,11 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
         private set
     var importing by mutableStateOf(false)
         private set
-    var message by mutableStateOf<String?>(null)
+    var message by mutableStateOf<Message?>(null)
 
     var lang by mutableStateOf(Lang.BOTH)
+        private set
+    var look by mutableStateOf(Look.SYSTEM)
         private set
     var last by mutableStateOf<String?>(null)
         private set
@@ -109,6 +117,8 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
     private fun visit(key: String) {
         opened[key] = Unit
         last = key
+        // The map follows the reading: going back to it shows the page that was read last.
+        cameras[key.substringBefore('/')]?.let { if (it.selected != key.substringAfter('/')) { it.selected = key.substringAfter('/'); it.follow = true } }
         save()
     }
 
@@ -116,23 +126,27 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
 
     fun choose(language: Lang) { lang = language; save() }
 
+    fun choose(theme: Look) { look = theme; save() }
+
     fun mark(key: String, mark: Mark) {
         if (marks[key] == mark) marks.remove(key) else marks[key] = mark
         save()
     }
 
     fun resetMap(course: Course) {
-        course.topics.forEach { moved.remove(it.key) }
+        val before = course.topics.mapNotNull { t -> moved[t.key]?.let { t.key to it } }
+        before.forEach { (key, _) -> moved.remove(key) }
         save()
+        message = Message(tr("Nodes are back in place", "节点已归位")) { moved.putAll(before); save() }
     }
 
     fun import(resolver: ContentResolver, uri: Uri) {
         if (importing) return
         importing = true
         scope.launch {
-            message = try {
+            val text = try {
                 val fresh = withContext(Dispatchers.IO) {
-                    val copy = File(dir, "import.zip")
+                    val copy = content.download
                     try {
                         val from = resolver.openInputStream(uri) ?: throw IOException("Could not open the file")
                         from.use { input -> copy.outputStream().use { input.copyTo(it) } }
@@ -157,6 +171,7 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
             } finally {
                 importing = false
             }
+            message = Message(text)
         }
     }
 
@@ -171,7 +186,7 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
                     val text = snapshot().toString() // taken under the lock: a later change may already be in
                     withContext(Dispatchers.IO) { write(text) }
                 }
-                if (!saved) message = tr("Could not save your progress", "进度没有保存成功")
+                if (!saved) message = Message(tr("Could not save your progress", "进度没有保存成功"))
             }
         }
     }
@@ -192,6 +207,7 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
 
     private fun snapshot() = JSONObject()
         .put("lang", lang.id)
+        .put("look", look.name)
         .put("last", last)
         .put("opened", JSONArray(opened.keys.sorted()))
         .put("marks", JSONObject().also { json -> marks.forEach { (k, v) -> json.put(k, v.name) } })
@@ -201,6 +217,7 @@ internal class AppState(private val dir: File, private val scope: CoroutineScope
 
     private fun restore(json: JSONObject) {
         lang = Lang.entries.find { it.id == json.optString("lang") } ?: Lang.BOTH
+        look = Look.entries.find { it.name == json.optString("look") } ?: Look.SYSTEM
         last = json.optString("last").ifEmpty { null }
         json.optJSONArray("opened")?.let { a -> repeat(a.length()) { opened[a.getString(it)] = Unit } }
         json.optJSONObject("marks")?.let { o ->

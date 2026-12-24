@@ -303,7 +303,7 @@ class LinearEvaluator(private val env: Env, private val values: Map<String, MV>)
                     "⁻¹" -> if (v is MV.S) MV.S(ops.div(ONE, v.v)) else lin.inverse(v)
                     "²" -> lin.power(v, Q(2))
                     "³" -> lin.power(v, Q(3))
-                    else -> throw DimensionError()
+                    else -> if (v is MV.S) MV.S(scalar.eval(Post(a.op, Lit(v.v, a.pos), a.pos))) else throw DimensionError()
                 }
             }
             is Bin -> {
@@ -315,7 +315,7 @@ class LinearEvaluator(private val env: Env, private val values: Map<String, MV>)
                     "×" -> lin.mul(l, r)
                     "÷" -> lin.div(l, r)
                     "^" -> lin.power(l, s(r))
-                    else -> throw DimensionError()
+                    else -> MV.S(scalar.eval(Bin(a.op, Lit(s(l), a.pos), Lit(s(r), a.pos), a.pos)))
                 }
             }
             is Call -> call(a)
@@ -326,6 +326,7 @@ class LinearEvaluator(private val env: Env, private val values: Map<String, MV>)
     private fun call(c: Call): MV {
         val args = c.args.map(::ev)
         return when (c.name) {
+            "frac" -> lin.div(args[0], args[1])
             "det" -> MV.S(lin.det(args[0]))
             "tr" -> MV.S(lin.trace(args[0]))
             "adj" -> lin.adjugate(args[0])

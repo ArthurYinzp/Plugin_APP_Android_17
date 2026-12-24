@@ -29,18 +29,26 @@ import java.io.ByteArrayInputStream
 /** The page shown now, so that the view reloads only when one of these changes. */
 private data class Shown(val path: String, val lang: Lang, val revision: Int)
 
+/** Lessons redraw through their own (hidden) theme button; animations watch the attribute or the message. */
+private fun themeScript(dark: Boolean): String {
+    val name = if (dark) "dark" else "light"
+    return "(function(){var r=document.documentElement,b=document.getElementById('th');if(r.getAttribute('data-theme')==='$name')return;" +
+        "if(b)b.click();else{r.setAttribute('data-theme','$name');postMessage({kmTheme:'$name'},'*')}})()"
+}
+
 /**
  * Shows the body of one atlas page, whose formulas, sliders and drawings are JavaScript. Links to other pages
- * go to [onLink] as paths inside the atlas instead of loading here.
+ * go to [onLink] as paths inside the atlas instead of loading here; `turn` for the previous / next page links.
  */
 @SuppressLint("SetJavaScriptEnabled") // only runs the user's own imported files, without network, file or content access
 @Composable
-internal fun PageView(app: AppState, pages: Pages, path: String, dark: Boolean, modifier: Modifier, onLink: (String) -> Unit) {
+internal fun PageView(app: AppState, pages: Pages, path: String, dark: Boolean, modifier: Modifier, onLink: (path: String, turn: Boolean) -> Unit) {
     val link by rememberUpdatedState(onLink)
     val background = MaterialTheme.colorScheme.background.toArgb()
     var generation by remember { mutableIntStateOf(0) }
     key(generation) {
         var view by remember { mutableStateOf<WebView?>(null) }
+        val loadedPath = remember { arrayOfNulls<String>(1) } // the page whose scroll position is the user's; null while loading
         AndroidView(
             modifier = modifier,
             factory = { context ->
@@ -63,7 +71,7 @@ internal fun PageView(app: AppState, pages: Pages, path: String, dark: Boolean, 
                         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                             if (!request.isForMainFrame) return false
                             val inside = Pages.path(request.url.toString())
-                            if (inside != null) link(inside)
+                            if (inside != null) link(inside, request.url.getQueryParameter("turn") != null)
                             else if (request.hasGesture() && request.url.scheme in listOf("http", "https")) {
                                 try { context.startActivity(Intent(Intent.ACTION_VIEW, request.url)) } catch (_: ActivityNotFoundException) { }
                             }
@@ -71,8 +79,12 @@ internal fun PageView(app: AppState, pages: Pages, path: String, dark: Boolean, 
                         }
 
                         override fun onPageFinished(view: WebView, url: String) {
-                            val y = app.scrolls[Pages.path(url)] ?: return
-                            view.evaluateJavascript("scrollTo(0,$y)", null)
+                            val shown = view.tag as? Pair<*, *> ?: return
+                            val page = Pages.path(url)
+                            if (page != (shown.first as Shown).path) return // a page that was left before it finished
+                            view.evaluateJavascript(themeScript(shown.second == true), null) // may have changed while loading
+                            if (loadedPath[0] == null) app.scrolls[page]?.let { view.evaluateJavascript("if(!scrollY)scrollTo(0,$it)", null) }
+                            loadedPath[0] = page
                         }
 
                         override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -81,10 +93,9 @@ internal fun PageView(app: AppState, pages: Pages, path: String, dark: Boolean, 
                         }
                     }
                     setOnScrollChangeListener { _, _, _, _, _ ->
-                        // In CSS px, as scrollTo expects. While a new page loads, progress < 100 and the position is not the user's.
-                        val shown = tag as? Pair<*, *>
-                        val page = (shown?.first as? Shown)?.path
-                        if (page != null && progress == 100) @Suppress("DEPRECATION") run { app.scrolls[page] = (scrollY / scale).toInt() }
+                        // In CSS px, as scrollTo expects.
+                        val page = loadedPath[0]
+                        if (page != null) @Suppress("DEPRECATION") run { app.scrolls[page] = (scrollY / scale).toInt() }
                     }
                     view = this
                 }
@@ -93,10 +104,8 @@ internal fun PageView(app: AppState, pages: Pages, path: String, dark: Boolean, 
                 web.setBackgroundColor(background)
                 val want = Shown(path, app.lang, app.revision)
                 val had = web.tag as? Pair<*, *>
-                if (had?.first != want) web.loadUrl(Pages.url(path, app.lang, dark))
-                else if (had.second != dark) web.evaluateJavascript(
-                    "(document.documentElement.getAttribute('data-theme')==='dark')!==$dark&&document.getElementById('th')&&document.getElementById('th').click()", null,
-                )
+                if (had?.first != want) { loadedPath[0] = null; web.loadUrl(Pages.url(path, app.lang, dark)) }
+                else if (had.second != dark) web.evaluateJavascript(themeScript(dark), null)
                 web.tag = want to dark
             },
             onRelease = { it.destroy() },

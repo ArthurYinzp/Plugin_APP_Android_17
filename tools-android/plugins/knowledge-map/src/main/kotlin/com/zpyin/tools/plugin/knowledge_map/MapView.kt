@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
@@ -62,6 +63,8 @@ internal class Camera {
     var pan by mutableStateOf(Offset.Zero)
     var selected by mutableStateOf<String?>(null)
     var viewport = Size.Zero
+    /** The selected page changed while the map was away: centre it when the map is back. */
+    var follow = false
     private var motion: Job? = null
 
     fun stop() { motion?.cancel(); motion = null }
@@ -94,7 +97,7 @@ internal class Camera {
         motion = scope.launch { animate(0f, 1f) { t, _ -> zoom = z0 + (toZoom - z0) * t; pan = p0 + (p1 - p0) * t } }
     }
 
-    fun fling(scope: CoroutineScope, density: Density, velocity: Offset, bounds: Rect) {
+    fun fling(scope: CoroutineScope, density: Density, velocity: Offset, bounds: Rect) { // the map cannot change size during a fling
         val speed = hypot(velocity.x, velocity.y)
         if (speed < 200f) return
         val direction = velocity / speed
@@ -135,20 +138,22 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
     val type = MaterialTheme.typography
     val d = density.density
     val lang = app.lang
+    // Nodes have a fixed size, so very large system text is capped here; Contents and the card below follow it fully.
+    val textDensity = Density(d, density.fontScale.coerceAtMost(1.2f))
     val texts = remember(course, lang, density, type) {
         val room = Constraints(maxWidth = ((MapLayout.NODE.width - 28) * d).toInt())
         course.topics.associate { t ->
             t.id to NodeText(
-                measurer.measure(title(app.main(t.title)), type.bodyMedium.copy(fontWeight = FontWeight.Medium, lineHeight = 17.sp, fontSize = 13.sp), TextOverflow.Ellipsis, maxLines = 2, constraints = room),
-                measurer.measure(t.no, type.labelSmall.copy(fontWeight = FontWeight.Bold)),
-                measurer.measure(t.no, type.headlineSmall.copy(fontWeight = FontWeight.Bold)),
+                measurer.measure(title(app.main(t.title)), type.bodyMedium.copy(fontWeight = FontWeight.Medium, lineHeight = 17.sp, fontSize = 13.sp), TextOverflow.Ellipsis, maxLines = 2, constraints = room, density = textDensity),
+                measurer.measure(t.no, type.labelSmall.copy(fontWeight = FontWeight.Bold), density = textDensity),
+                measurer.measure(t.no, type.headlineSmall.copy(fontWeight = FontWeight.Bold), density = textDensity),
             )
         }
     }
     val headings = remember(course, lang, density, type) {
-        layout.headings.map { (c, at) -> Triple(measurer.measure(app.main(c.title!!), type.titleLarge), at, CHAPTERS[course.chapters.indexOf(c) % CHAPTERS.size]) }
+        layout.headings.map { (c, at) -> Triple(measurer.measure(app.main(c.title!!), type.titleLarge, density = textDensity), at, CHAPTERS[course.chapters.indexOf(c) % CHAPTERS.size]) }
     }
-    val bounds = remember(layout, d) { layout.bounds.let { Rect(it.left * d, it.top * d, it.right * d, it.bottom * d) } }
+    fun bounds() = layout.bounds(course, app.moved).let { Rect(it.topLeft * d, it.size * d) }
     fun place(t: Topic) = app.moved[t.key] ?: layout.nodes.getValue(t.id)
     val open by rememberUpdatedState(onOpen)
     val arrow = remember { Path() }
@@ -157,8 +162,10 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
         modifier.fillMaxSize().clipToBounds()
             .semantics { contentDescription = app.tr("Map of ${course.name.en}. The Contents tab lists the same pages.", "${course.name.zh}图谱，“目录”里有同样的页面") }
             .onSizeChanged { size ->
-                camera.viewport = size.toSize()
                 if (size.width == 0 || size.height == 0) return@onSizeChanged
+                val was = camera.viewport
+                camera.viewport = size.toSize()
+                val bounds = bounds()
                 if (camera.zoom == 0f) {
                     val start = app.last?.let(app.atlas!!::topic)?.takeIf { it.course == course.code }
                     val fit = camera.fitZoom(bounds)
@@ -166,7 +173,12 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
                     val at = start?.let(::place)?.let { center(it, d) }
                     camera.pan = if (at != null) camera.panTo(at, camera.zoom) else if (fit >= 0.72f) camera.panTo(bounds.center, camera.zoom) else Offset(20f, 12f) * d
                     camera.selected = start?.id
+                } else if (camera.follow) {
+                    camera.selected?.let(course::topic)?.let { camera.panTo(center(place(it), d), camera.zoom) }?.let { camera.pan = it }
+                } else {
+                    camera.pan += Offset(size.width - was.width, size.height - was.height) / 2f // rotated: keep the middle in the middle
                 }
+                camera.follow = false
                 camera.clamp(bounds)
             }
             .pointerInput(course, layout, d) {
@@ -195,7 +207,7 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
                             pinched = true
                             camera.zoomBy(event.calculateZoom(), event.calculateCentroid(useCurrent = false).let { if (it == Offset.Unspecified) fingers[0].position else it })
                             camera.pan += event.calculatePan()
-                            camera.clamp(bounds)
+                            camera.clamp(bounds())
                         } else {
                             val finger = fingers[0]
                             tracker.addPointerInputChange(finger)
@@ -211,7 +223,7 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
                                 app.moved[node.key] = place(node) + step / (camera.zoom * d)
                             } else {
                                 camera.pan += step
-                                camera.clamp(bounds)
+                                camera.clamp(bounds())
                             }
                         }
                         event.changes.forEach { if (it.positionChanged()) it.consume() }
@@ -219,7 +231,7 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
                     when {
                         nodeMoved -> app.save()
                         pinched -> Unit
-                        moving -> tracker.calculateVelocity().let { camera.fling(scope, density, Offset(it.x, it.y), bounds) }
+                        moving -> tracker.calculateVelocity().let { camera.fling(scope, density, Offset(it.x, it.y), bounds()) }
                         node == null -> camera.selected = null
                         node.id == camera.selected -> open(node)
                         else -> camera.selected = node.id
@@ -276,7 +288,7 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
                     val top = (node.height - number - text.title.size.height) / 2
                     if (number > 0) {
                         drawText(text.number, accent, at + Offset(19f * d, top), alpha)
-                        if ((t.level ?: 0) >= 3) star(at + Offset(19f * d + text.number.size.width + 11f * d, top + number / 2f), 5.5f * d, alpha)
+                        if ((t.level ?: 0) >= 2) star(at + Offset(19f * d + text.number.size.width + 11f * d, top + number / 2f), 5.5f * d, alpha, filled = t.level == 3)
                     }
                     drawText(text.title, colors.onSurface, at + Offset(19f * d, top + number), alpha)
                 }
@@ -286,6 +298,7 @@ internal fun MapView(app: AppState, course: Course, layout: MapLayout, camera: C
     }
 }
 
+internal val STAR = Color(0xFFEA580C)
 internal val GAP = Color(0xFFD97706)
 internal val KNOWN = Color(0xFF16A34A)
 
@@ -322,7 +335,7 @@ private fun DrawScope.edge(path: Path, from: Rect, to: Rect, d: Float, color: Co
 }
 
 /** Marks pages that past papers or sample questions examine. */
-private fun DrawScope.star(at: Offset, r: Float, alpha: Float) {
+private fun DrawScope.star(at: Offset, r: Float, alpha: Float, filled: Boolean) {
     val path = Path()
     for (i in 0 until 10) {
         val a = Math.PI * (i / 5.0 - 0.5)
@@ -332,5 +345,5 @@ private fun DrawScope.star(at: Offset, r: Float, alpha: Float) {
         if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
     }
     path.close()
-    drawPath(path, Color(0xFFEA580C), alpha)
+    drawPath(path, STAR, alpha, if (filled) Fill else Stroke(r * 0.22f))
 }

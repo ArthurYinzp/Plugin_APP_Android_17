@@ -93,6 +93,25 @@ class AtlasTest {
         assertEquals(listOf("content"), home.list()!!.toList())
     }
 
+    @Test fun acceptsBackslashesAndCleansUpAfterAKill() {
+        val home = home()
+        listOf("incoming/x", "previous/x").forEach { File(home, it).apply { parentFile!!.mkdirs(); writeText("x") } }
+        File(home, "import.zip").writeText("x")
+        val files = Sample.files("Map/").mapKeys { it.key.replace('/', '\\') }
+        ContentStore(home).import(Sample.zip(tmp.newFile(), files))
+        assertEquals(4, ContentStore(home).open()!!.courses.single().topics.size)
+        assertEquals(listOf("content"), home.list()!!.toList())
+    }
+
+    @Test fun aNodeDraggedFarAwayStaysInReach() {
+        val course = ContentStore(home()).import(Sample.zip(tmp.newFile())).courses.single()
+        val layout = MapLayout(course)
+        val far = layout.bounds(course, mapOf("ABC123/a1" to androidx.compose.ui.geometry.Offset(-900f, 5000f)))
+        assertEquals(-900f, far.left)
+        assertEquals(5000f + MapLayout.NODE.height, far.bottom)
+        assertEquals(layout.bounds, layout.bounds(course, emptyMap()))
+    }
+
     @Test fun aZipCannotWriteOutsideTheAtlas() {
         val home = File(home(), "data").apply { mkdirs() }
         ContentStore(home).import(Sample.zip(tmp.newFile(), Sample.files() + ("../../evil.html" to "x") + ("ABC123/../../../evil.html" to "x")))
@@ -127,7 +146,7 @@ class AtlasTest {
         val url = Pages.url("ABC123/a1.html", Lang.BOTH, true)
         assertEquals("ABC123/a1.html", Pages.path(url))
         assertEquals("<html><head><title>t</title><style>CSS</style></head><body><main>A1</main><script>JS</script></body></html>", text(url))
-        assertEquals("<html><head></head><body>kite</body></html>", text(Pages.url("_km/anim/kite.html", Lang.EN, false)))
+        assertEquals("<html><head><style>${Pages.NARROW}</style><script>${Pages.INHERIT}</script></head><body>kite</body></html>", text(Pages.url("_km/anim/kite.html", Lang.EN, false)))
         assertEquals("MATH", text("https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg.js"))
         assertNull(text(Pages.url("../progress.json", Lang.EN, false)))
         assertNull(text(Pages.url("%2e%2e/progress.json", Lang.EN, false)))

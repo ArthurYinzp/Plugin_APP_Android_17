@@ -117,14 +117,23 @@ class StatsState(private val store: FileStore, private val scope: CoroutineScope
         }
     }
 
+    /** A field that was just hidden must not keep receiving keys. */
+    private fun leaveHidden() {
+        val a = active ?: return
+        val r = rows.firstOrNull { a === it.x || a === it.y || a === it.f }
+        active = if (r == null) a.takeIf { model != null } else if (a in columns(r)) a else r.x
+    }
+
     fun chooseModel(m: Model?) {
         model = m
+        leaveHidden()
         recompute()
         save()
     }
 
     fun toggleFreq(on: Boolean) {
         freq = on
+        leaveHidden()
         recompute()
         save()
     }

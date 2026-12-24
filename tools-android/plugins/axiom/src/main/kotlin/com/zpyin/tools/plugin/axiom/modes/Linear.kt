@@ -91,7 +91,9 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
     private val results = mutableStateMapOf<Boolean, MV?>()
     private val errors = mutableStateMapOf<Boolean, String?>()
     private val decimals = mutableStateMapOf<Boolean, Boolean>()
-    private val freshResult = mutableStateMapOf<Boolean, Boolean>()
+    /** The [edits] count each screen's result belongs to: only then does "=" toggle it instead of computing. */
+    private val freshAt = HashMap<Boolean, Int>()
+    private var edits = 0
     /** Receives every successful expression for the shared history. */
     var onHistory: (HistoryItem) -> Unit = {}
     private var matAns: MV? = null
@@ -101,16 +103,23 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
     init {
         matrixExpr.onEnter = { compute(vector = false) }
         vectorExpr.onEnter = { compute(vector = true) }
-        matrixExpr.onEdit = { freshResult[false] = false }
-        vectorExpr.onEdit = { freshResult[true] = false }
+        matrixExpr.onEdit = { edits++; forget(false); save() }
+        vectorExpr.onEdit = { edits++; forget(true); save() }
         for (a in matrices + vectors) for (r in 0 until 4) for (c in 0 until 4) {
             val f = a.cells[r][c]
             f.onEnter = { advance(a, r, c) }
-            f.onEdit = { freshResult[a.vector] = false; save() }
+            f.onEdit = { edits++; forget(false); forget(true); save() } // expressions on either screen may use this array
         }
     }
 
     fun target(vector: Boolean): InputTarget = active ?: if (vector) vectorExpr else matrixExpr
+
+    /** A result on screen no longer belongs to the changed expression or entries; MatAns / VctAns keep it. */
+    private fun forget(vector: Boolean) {
+        job?.cancel()
+        results[vector] = null
+        errors[vector] = null
+    }
 
     fun activate(f: Field) {
         active = f
@@ -128,6 +137,9 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
     fun resize(a: ArrayData, rows: Int, cols: Int) {
         a.rows = rows
         a.cols = cols
+        edits++
+        forget(false)
+        forget(true)
         if (active != null && a.cells.flatten().contains(active) && active !in a.used()) active = a.cells[0][0]
         save()
     }
@@ -155,12 +167,13 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
         val expr = if (vector) vectorExpr else matrixExpr
         if (expr.isEmpty) return
         // Pressing "=" a second time without editing toggles exact fractions ↔ decimal with decimal point.
-        if (freshResult[vector] == true && results[vector] != null && errors[vector] == null) {
+        if (freshAt[vector] == edits && results[vector] != null && errors[vector] == null) {
             decimals[vector] = !(decimals[vector] ?: false)
             return
         }
         val text = expr.text()
         val encoded = expr.encoded()
+        val startedAt = edits
         // Snapshot UI state and env on the main thread; matrices and vectors always allow complex entries.
         val snaps = snapshotArrays()
         val mAns = matAns
@@ -191,12 +204,12 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
                 results[vector] = v
                 errors[vector] = null
                 decimals[vector] = false
-                freshResult[vector] = true
+                freshAt[vector] = startedAt
                 onHistory(HistoryItem(encoded, describe(v, FormatOptions(angle = baseEnv.angle)), if (vector) "V" else "M"))
             }.onFailure { x ->
                 errors[vector] = x.message ?: "Math ERROR"
                 results[vector] = null
-                freshResult[vector] = false
+                freshAt.remove(vector)
             }
         }
     }
@@ -204,7 +217,15 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
     /** Puts a history expression back into the matrix or vector expression field. */
     fun recall(encoded: String, vector: Boolean) {
         (if (vector) vectorExpr else matrixExpr).load(encoded)
+        forget(vector)
+        save()
+        edits++
         active = null
+    }
+
+    /** Variables or the angle unit changed: the next "=" computes again. */
+    fun invalidate() {
+        edits++
     }
 
     /** The last result, error, or decimal state of the matrix ([vector] false) or vector screen. */
@@ -224,6 +245,7 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
         a.rows = rows.size
         a.cols = rows[0].size
         rows.forEachIndexed { r, row -> row.forEachIndexed { c, n -> a.cells[r][c].load(Editor.encode(Format.row(n, options, false))) } }
+        edits++
         save()
     }
 
@@ -233,6 +255,8 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
         val text = store.read("linear") ?: return
         for (line in text.lines()) {
             val parts = line.split('\t')
+            if (parts[0] == "MatExpr") matrixExpr.load(parts.getOrElse(1) { "" })
+            if (parts[0] == "VctExpr") vectorExpr.load(parts.getOrElse(1) { "" })
             val a = (matrices + vectors).firstOrNull { it.name == parts[0] } ?: continue
             a.rows = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 4) ?: continue
             a.cols = parts.getOrNull(2)?.toIntOrNull()?.coerceIn(1, 4) ?: continue
@@ -243,7 +267,7 @@ class LinearState(private val store: FileStore, private val scope: CoroutineScop
     private fun save() {
         val text = (matrices + vectors).joinToString("\n") { a ->
             listOf(a.name, "${a.rows}", "${a.cols}").plus(a.cells.flatten().map { it.encoded() }).joinToString("\t")
-        }
+        } + "\nMatExpr\t${matrixExpr.encoded()}\nVctExpr\t${vectorExpr.encoded()}"
         store.write("linear", text)
     }
 }

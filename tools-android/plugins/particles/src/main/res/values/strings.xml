@@ -5,4 +5,5 @@
     <string name="close">Close</string>
     <string name="random">Random</string>
     <string name="clock">Clock</string>
+    <string name="no_graphics">This device doesn’t support the graphics this plugin needs</string>
 </resources>

@@ -2,9 +2,13 @@
 :root{--side:0px!important;--top:0px!important;--bg:#f3f4f7;--card:#fff;--wash:#e9ebf0;--ink:#0b0d12;--mut:#5b616e;--line:#e2e5eb;--line2:#b9bec9}
 :root[data-theme="dark"]{--bg:#000;--card:#0e0e10;--wash:#1c1c1e;--ink:#eceef3;--mut:#9a9a9e;--line:#2a2a2c;--line2:#3a3a3c;--acc:#a5a8ff}
 :root[data-theme="dark"] :is(.btn.pri,.st.now::before){color:#16135c}
-.top,.side,.scrim,.pager{display:none!important}
+.top,.side,.scrim{display:none!important}
 main{margin-left:0!important;padding:16px 16px 40px!important}
 *{-webkit-tap-highlight-color:transparent}
 .btn{height:44px;padding:0 16px}
+/* Three step buttons on one line, progress below. */
+.bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+.bar .btn{justify-content:center;padding:0 4px;font-size:13px;line-height:1.25;text-align:center;word-break:keep-all}
+.bar .prog{grid-column:1/3}.bar .pc{text-align:right}
 .prm{min-height:44px}
 .prm input[type=range]{height:44px}

@@ -26,6 +26,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -36,6 +37,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.zpyin.tools.sdk.PluginHost
 import com.zpyin.tools.sdk.ToolPlugin
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -60,6 +62,11 @@ class ParticlesPlugin : ToolPlugin {
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         val view = remember { FluidView(host.context) }
         val renderer = view.renderer
+        var failed by remember { mutableStateOf(false) }
+        DisposableEffect(view) {
+            view.onFailure = { failed = true }
+            onDispose { view.onFailure = {} }
+        }
         val modeFile = remember { File(host.storageDir, "mode") }
         val modeLock = remember { Mutex() }
         var clock by remember { mutableStateOf(false) }
@@ -83,8 +90,10 @@ class ParticlesPlugin : ToolPlugin {
                 view.onPause()
             }
         }
+        var chosen by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
-            if (withContext(Dispatchers.IO) { modeFile.isFile && modeFile.readText() == CLOCK }) clock = true
+            val saved = withContext(Dispatchers.IO) { try { modeFile.readText() } catch (_: IOException) { null } }
+            if (!chosen && saved == CLOCK) clock = true // a tap made meanwhile wins
         }
         LaunchedEffect(clock) { renderer.clock = clock }
 
@@ -104,23 +113,24 @@ class ParticlesPlugin : ToolPlugin {
         Box(Modifier.fillMaxSize().background(Color.Black)) {
             AndroidView(factory = { view }, modifier = Modifier.fillMaxSize().onSizeChanged { size = it })
 
+            if (failed) {
+                Text(
+                    res.getString(R.string.no_graphics), Modifier.align(Alignment.Center).padding(32.dp),
+                    color = Color.White.copy(alpha = 0.7f), textAlign = TextAlign.Center,
+                )
+            }
+
             IconButton(onClick = host::close, modifier = Modifier.safeDrawingPadding().padding(8.dp)) {
                 Icon(CloseIcon, contentDescription = res.getString(R.string.close), tint = Color.White.copy(alpha = 0.6f))
             }
             Row(Modifier.align(Alignment.TopEnd).safeDrawingPadding().padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 val choose: (Boolean) -> Unit = { c ->
                     clock = c
-                    val value = if (c) CLOCK else RANDOM
-                    host.scope.launch(Dispatchers.IO + NonCancellable) {
-                        modeLock.withLock {
-                            try {
-                                val tmp = File(modeFile.parentFile, ".mode.tmp")
-                                tmp.writeText(value)
-                                if (!tmp.renameTo(modeFile)) {
-                                    modeFile.writeText(value)
-                                    tmp.delete()
-                                }
-                            } catch (_: IOException) { }
+                    chosen = true
+                    // A child of host.scope that starts at once: the host waits for it on close, and taps save in order.
+                    host.scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                        withContext(NonCancellable) {
+                            modeLock.withLock { withContext(Dispatchers.IO) { saveMode(modeFile, if (c) CLOCK else RANDOM) } }
                         }
                     }
                 }
@@ -130,6 +140,17 @@ class ParticlesPlugin : ToolPlugin {
             }
         }
     }
+}
+
+private fun saveMode(file: File, value: String) {
+    try {
+        val tmp = File(file.parentFile, ".mode.tmp")
+        tmp.writeText(value)
+        if (!tmp.renameTo(file)) {
+            file.writeText(value)
+            tmp.delete()
+        }
+    } catch (_: IOException) { }
 }
 
 @Composable

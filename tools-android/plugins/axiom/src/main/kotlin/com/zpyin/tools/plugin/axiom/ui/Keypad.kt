@@ -74,11 +74,11 @@ fun tabKeys(tab: Tab, radix: Radix?, complexOn: Boolean, polar: Boolean, system:
             t("√", Kind.SQRT, Key("∛", Seq(listOf(Tpl(Kind.ROOT), Ins("3"), Action.Right)))), t("▭⁄▭", Kind.FRAC),
             k("x⁻¹", "⁻¹", k("x!", "!")), t("logₐ", Kind.LOGB, k("log₂", "log2("))),
         listOf(k("sin", "sin(", k("sin⁻¹", "asin(")), k("cos", "cos(", k("cos⁻¹", "acos(")),
-            k("tan", "tan(", k("tan⁻¹", "atan(")), k("log", "log(", Key("10ˣ", Seq(listOf(Ins("1"), Ins("0"), Tpl(Kind.POW))))),
+            k("tan", "tan(", k("tan⁻¹", "atan(")), k("log", "log(", Key("10ˣ", Seq(listOf(Action.Times, Ins("1"), Ins("0"), Tpl(Kind.POW))))),
             k("ln", "ln(", Key("eˣ", Seq(listOf(Ins("e"), Tpl(Kind.POW))))), k("π", "π", k("e", "e"))),
         listOf(k("sinh", "sinh(", k("sinh⁻¹", "asinh(")), k("cosh", "cosh(", k("cosh⁻¹", "acosh(")),
             k("tanh", "tanh(", k("tanh⁻¹", "atanh(")), k("ⁿPᵣ", "nPr", k("ⁿCᵣ", "nCr")), t("|x|", Kind.ABS), k("%", "%")),
-        listOf(k(",", ","), Key("S⇔D", Action.ToggleSD), Key("ENG", Action.Eng(1), Key("←ENG", Action.Eng(-1))),
+        listOf(k(",", ","), Key("S⇔D", Action.ToggleSD), Key("ENG", Action.Eng(-1), Key("←ENG", Action.Eng(1))),
             k("Ran#", "Rand", k("RanInt", "RanInt(")), k("Pol", "Pol(", k("Rec", "Rec(")), Key("x", Ins("x"), Key("y", Ins("y")))),
     )
     Tab.CALC -> listOf(

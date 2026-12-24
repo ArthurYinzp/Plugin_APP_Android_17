@@ -29,6 +29,8 @@ object GraphEngine {
             val d = v.toDouble()
             if (d.isFinite()) d else null
         }
+    } catch (e: java.util.concurrent.CancellationException) {
+        throw e
     } catch (_: RuntimeException) {
         null
     }
@@ -38,16 +40,22 @@ object GraphEngine {
         val n = count.coerceAtLeast(16)
         val xs = DoubleArray(n) { i -> xMin + (xMax - xMin) * i / (n - 1) }
         val ys = DoubleArray(n) { i -> evalAt(ev, ast, xs[i]) ?: Double.NaN }
-        // Break vertical jumps caused by poles (e.g. tan(x), 1/x) where the midpoint blows up or reverses sign sharply.
-        val span = max(1e-9, xMax - xMin)
+        // Closing in on a sign change, |f| falls to 0 at a crossing and grows without end at a pole (tan x, 1/x).
         for (i in 1 until n) {
             val y0 = ys[i - 1]
             val y1 = ys[i]
-            if (y0.isFinite() && y1.isFinite() && abs(y1 - y0) > span * 12.0 && y0 * y1 < 0.0) {
-                val mid = evalAt(ev, ast, 0.5 * (xs[i - 1] + xs[i]))
-                if (mid == null || abs(mid) > max(abs(y0), abs(y1)) * 2.0) {
-                    ys[i] = Double.NaN
+            if (y0.isFinite() && y1.isFinite() && y0 * y1 < 0.0) {
+                var a = xs[i - 1]
+                var b = xs[i]
+                var last: Double? = y0
+                for (step in 0 until 12) {
+                    val mid = 0.5 * (a + b)
+                    val fm = evalAt(ev, ast, mid)
+                    last = fm
+                    if (fm == null) break
+                    if (fm * y0 > 0) a = mid else b = mid
                 }
+                if (last == null || abs(last) > 20 * max(abs(y0), abs(y1))) ys[i] = Double.NaN
             }
         }
         return xs to ys
@@ -75,14 +83,17 @@ object GraphEngine {
             val y0 = ys[i]
             val y1 = ys[i + 1]
             if (!y0.isFinite() || !y1.isFinite()) continue
-            if (abs(y0) < 1e-12) addUnique(roots, xs[i], tol)
+            if (abs(y0) < 1e-12) {
+                // A stretch lying on the axis (floor(x) on 0..1) has no single zero to mark.
+                if (abs(y1) >= 1e-12 && (i == 0 || !(abs(ys[i - 1]) < 1e-12))) addUnique(roots, xs[i], tol)
+            }
             else if (y0 * y1 < 0.0) {
                 bisectRoot(xs[i], xs[i + 1], y0) { evalAt(ev, ast, it) }?.let { r ->
                     addUnique(roots, r, tol)
                 }
             }
         }
-        if (ys.last().isFinite() && abs(ys.last()) < 1e-12) addUnique(roots, xs.last(), tol)
+        if (abs(ys.last()) < 1e-12 && !(abs(ys[n - 2]) < 1e-12)) addUnique(roots, xs.last(), tol)
 
         // Also catch even-multiplicity tangent roots (e.g. x² = 0) and local extrema.
         val extrema = ArrayList<GraphFeature>()
@@ -98,11 +109,14 @@ object GraphEngine {
                 // Reject spurious jump near a pole
                 val edgeSpan = max(abs(yl - ym), abs(yr - ym))
                 if (abs(ey - ym) > max(1.0, edgeSpan) * 20.0) continue
+                // The turning point must beat both neighbours: a step such as floor(x) is only level with one.
+                val margin = 1e-12 * max(abs(ey), max(abs(yl), abs(yr)))
+                if (if (isMin) !(ey < minOf(yl, yr) - margin) else !(ey > max(yl, yr) + margin)) continue
                 if (abs(ey) < 1e-7) {
                     addUnique(roots, ex, tol)
                 }
                 if (extrema.none { abs(it.x - ex) < tol }) {
-                    extrema += GraphFeature(if (isMin) FeatureKind.MIN else FeatureKind.MAX, tidyZero(ex), tidyZero(ey), curveIndex)
+                    extrema += GraphFeature(if (isMin) FeatureKind.MIN else FeatureKind.MAX, if (abs(ex) < (xMax - xMin) * 1e-7) 0.0 else ex, tidyZero(ey), curveIndex)
                 }
             }
         }
@@ -138,7 +152,9 @@ object GraphEngine {
             val d0 = ds[i]
             val d1 = ds[i + 1]
             if (!d0.isFinite() || !d1.isFinite()) continue
-            if (abs(d0) < 1e-12) addUnique(found, xs[i], tol)
+            if (abs(d0) < 1e-12) {
+                if (abs(d1) >= 1e-12 && (i == 0 || !(abs(ds[i - 1]) < 1e-12))) addUnique(found, xs[i], tol)
+            }
             else if (d0 * d1 < 0.0) {
                 bisectRoot(xs[i], xs[i + 1], d0, diff)?.let { r -> addUnique(found, r, tol) }
             }
@@ -153,6 +169,7 @@ object GraphEngine {
         var a = a0
         var b = b0
         var fa = fa0
+        val size = max(abs(fa0), abs(f(b0) ?: 0.0))
         repeat(52) {
             val mid = 0.5 * (a + b)
             if (mid == a || mid == b) return@repeat
@@ -163,7 +180,7 @@ object GraphEngine {
         val x = 0.5 * (a + b)
         val fx = f(x) ?: return null
         // Guard against vertical asymptotes (odd poles change sign but |f(x)| blows up instead of vanishing)
-        return if (abs(fx) < 1e-5) x else null
+        return if (abs(fx) < 1e-5 * max(1.0, 0.1 * size)) x else null
     }
 
     private fun goldenSearch(a0: Double, b0: Double, findMin: Boolean, f: (Double) -> Double?): Pair<Double, Double>? {

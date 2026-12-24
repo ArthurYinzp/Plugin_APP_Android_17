@@ -2,6 +2,7 @@ package com.zpyin.tools.plugin.axiom.engine
 
 import java.math.BigInteger
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.cosh
@@ -14,7 +15,7 @@ import kotlin.math.sinh
 import kotlin.math.sqrt
 
 /** "Math ERROR": a value outside a function's domain, overflow, division by zero, no solution. */
-class MathError(message: String = "Math ERROR") : RuntimeException(message)
+open class MathError(message: String = "Math ERROR") : RuntimeException(message)
 
 /** "Syntax ERROR" at character [pos] of the serialised expression. */
 class SyntaxError(val pos: Int, message: String = "Syntax ERROR") : RuntimeException(message)
@@ -49,11 +50,38 @@ val Num.isExact get() = this is Q || this is Surd || this is PiQ
 
 fun Num.toDouble(): Double = when (this) {
     is Q -> v.toDouble()
-    is Surd -> a.toDouble() + b.toDouble() * sqrt(r.toDouble())
+    is Surd -> surdValue(this)
     is PiQ -> c.toDouble() * PI
     is Real -> v
     is Cplx -> if (im == 0.0) re else throw MathError()
     is Pair2 -> throw MathError()
+}
+
+/** a + b√r; when the two parts nearly cancel, as in (√2 − 1)^20, through (a² − b²r) / (a − b√r). */
+private fun surdValue(s: Surd): Double {
+    val x = s.a.toDouble()
+    val y = s.b.toDouble() * sqrt(s.r.toDouble())
+    if (x == 0.0 || (x < 0) == (y < 0)) return x + y
+    return (s.a * s.a - s.b * s.b * Rational.of(s.r)).toDouble() / (x - y)
+}
+
+/** π to 100 digits, for results a double π cannot give to ten figures (355÷113 − π, sin of a large angle). */
+internal val BIG_PI = java.math.BigDecimal(
+    "3.141592653589793238462643383279502884197169399375105820974944592307816406286208998628034825342117068",
+)
+
+/** x + y as doubles, where rounding noise left over by a full cancellation counts as 0. */
+private fun plus(x: Double, y: Double): Double {
+    val s = x + y
+    return if (abs(s) <= 1e-15 * abs(x)) 0.0 else s
+}
+
+/** c·π + q. */
+private fun piPlus(c: Rational, q: Rational): Num {
+    val d = c.toDouble() * PI + q.toDouble()
+    if (abs(d) > 0.01 * abs(q.toDouble())) return real(d)
+    val mc = java.math.MathContext(60)
+    return real(c.toBigDecimal(mc).multiply(BIG_PI, mc).add(q.toBigDecimal(mc)).toDouble())
 }
 
 fun Num.toComplex(): Cplx = if (this is Cplx) this else Cplx(toDouble(), 0.0)
@@ -73,7 +101,7 @@ fun exact(v: Rational): Num = if (v.bits > MAX_BITS) real(v.toDouble()) else Q(v
 fun surd(a: Rational, b: Rational, r: BigInteger): Num = when {
     b.isZero || r == BigInteger.ONE -> exact(a + b * Rational.of(r))
     r.signum() == 0 -> exact(a)
-    a.bits > MAX_BITS || b.bits > MAX_BITS -> real(a.toDouble() + b.toDouble() * sqrt(r.toDouble()))
+    a.bits > MAX_BITS || b.bits > MAX_BITS -> real(surdValue(Surd(a, b, r)))
     else -> Surd(a, b, r)
 }
 
@@ -140,6 +168,8 @@ class Ops(var complex: Boolean = false) {
         if (x is Pair2 || y is Pair2) throw MathError()
         if (x is Q && y is Q) return exact(x.v + y.v)
         if (x is PiQ && y is PiQ) return piq(x.c + y.c)
+        if (x is PiQ && y is Q) return piPlus(x.c, y.v)
+        if (x is Q && y is PiQ) return piPlus(y.c, x.v)
         val sx = x.surdParts()
         val sy = y.surdParts()
         if (sx != null && sy != null) {
@@ -151,9 +181,9 @@ class Ops(var complex: Boolean = false) {
         if (x is Cplx || y is Cplx) {
             val a = x.toComplex()
             val b = y.toComplex()
-            return cplx(a.re + b.re, a.im + b.im)
+            return cplx(plus(a.re, b.re), plus(a.im, b.im))
         }
-        return real(x.toDouble() + y.toDouble())
+        return real(plus(x.toDouble(), y.toDouble()))
     }
 
     fun sub(x: Num, y: Num) = add(x, neg(y))
@@ -246,13 +276,19 @@ class Ops(var complex: Boolean = false) {
                         } else if (q == 2 && !neg) {
                             powInt(sqrtExact(base), p.toInt())?.let { return it }
                         }
-                        if (neg) {
-                            val v = -Math.pow(-base.toDouble(), e.toDouble())
-                            return real(if (p.testBit(0)) v else -v)
-                        }
                     }
                 }
             }
+            // An odd root of a negative value is real: ∛−8 = −2, also for decimals.
+            if (x !is Cplx && !e.isInteger && e.den.testBit(0) && e.den.bitLength() < 8 && x.toDouble() < 0) {
+                val v = (-x.toDouble()).pow(e.toDouble())
+                return real(if (e.num.testBit(0)) -v else v)
+            }
+        }
+        if (x is Cplx && y !is Cplx) {
+            // A whole exponent kept as a decimal (2.0): multiply out as well, cpow would add rounding noise.
+            val n = y.toDouble()
+            if (n == Math.rint(n) && abs(n) < Int.MAX_VALUE) powInt(x, n.toInt())?.let { return it }
         }
         if (x is Cplx || y is Cplx) return cpow(x.toComplex(), y.toComplex())
         val a = x.toDouble()
@@ -270,22 +306,26 @@ class Ops(var complex: Boolean = false) {
             if (x is Q && x.v.isZero) throw MathError()
             return ONE
         }
-        if (n < 0) return powInt(x, -n)?.let { div(ONE, it) }
+        // Complex: invert first, so a large power underflows to 0 instead of overflowing.
+        if (n < 0) return if (x is Cplx) powInt(div(ONE, x), -n) else powInt(x, -n)?.let { div(ONE, it) }
         return when (x) {
             is Q -> if (x.v.bits.toLong() * n > 20_000) real(x.v.toDouble().pow(n)) else exact(x.v.pow(n))
             is PiQ -> if (n == 1) x else null
-            is Surd -> if (n > 64) null else {
-                var acc: Num = ONE
-                var base: Num = x
-                var k = n
-                while (k > 0) {
-                    if (k and 1 == 1) acc = mul(acc, base)
-                    base = mul(base, base)
-                    k = k shr 1
-                }
-                acc
-            }
+            is Surd -> if (n > 64) null else squaring(x, n)
+            is Cplx -> squaring(x, n)
             else -> null
+        }
+    }
+
+    private fun squaring(x: Num, n: Int): Num {
+        var acc: Num = ONE
+        var base: Num = x
+        var k = n
+        while (true) {
+            if (k and 1 == 1) acc = mul(acc, base)
+            k = k shr 1
+            if (k == 0) return acc
+            base = mul(base, base)
         }
     }
 
@@ -329,6 +369,8 @@ class Ops(var complex: Boolean = false) {
     }
 
     fun csin(z: Cplx) = cplx(sin(z.re) * cosh(z.im), cos(z.re) * sinh(z.im))
+    fun csinh(z: Cplx) = cplx(sinh(z.re) * cos(z.im), cosh(z.re) * sin(z.im))
+    fun ccosh(z: Cplx) = cplx(cosh(z.re) * cos(z.im), sinh(z.re) * sin(z.im))
     fun ccos(z: Cplx) = cplx(cos(z.re) * cosh(z.im), -sin(z.re) * sinh(z.im))
 }
 

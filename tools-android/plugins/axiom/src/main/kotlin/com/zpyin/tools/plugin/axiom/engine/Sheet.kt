@@ -90,18 +90,43 @@ class SheetEngine(private val env: Env) {
     fun substitute(source: String, lookup: (Cell) -> Num?): String {
         if ("#REF" in source) throw CellError("Ref ERROR")
         val text = source.replace("$", "")
-        val agg = AGGREGATE.replace(text) { m ->
-            val a = Cell.parse(m.groupValues[2][0], m.groupValues[3]) ?: throw CellError("Ref ERROR")
-            val b = Cell.parse(m.groupValues[4][0], m.groupValues[5]) ?: throw CellError("Ref ERROR")
-            val values = (minOf(a.col, b.col)..maxOf(a.col, b.col)).flatMap { col ->
-                (minOf(a.row, b.row)..maxOf(a.row, b.row)).mapNotNull { row -> lookup(Cell(col, row)) }
-            }
-            literal(aggregate(m.groupValues[1], values))
-        }
-        return REFERENCE.replace(agg) { m ->
+        return REFERENCE.replace(aggregates(text, lookup)) { m ->
             val c = Cell.parse(m.groupValues[1][0], m.groupValues[2]) ?: throw CellError("Ref ERROR")
             literal(lookup(c) ?: ZERO)
         }
+    }
+
+    /** [text] with every Sum / Mean / Min / Max(…) replaced by its value. Arguments: ranges, cells, expressions. */
+    private fun aggregates(text: String, lookup: (Cell) -> Num?): String {
+        val m = AGGREGATE.find(text) ?: return text
+        val args = ArrayList<String>()
+        var depth = 0
+        var from = m.range.last + 1
+        var i = from
+        while (i < text.length) {
+            val c = text[i]
+            if (c == ')' && depth == 0) break
+            if (c == '(') depth++ else if (c == ')') depth--
+            if (c == ',' && depth == 0) { args += text.substring(from, i); from = i + 1 }
+            i++
+        }
+        args += text.substring(from, i)
+        val values = args.flatMap { raw ->
+            val a = raw.trim()
+            val range = RANGE.matchEntire(a)
+            val cell = REFERENCE.matchEntire(a)
+            when {
+                range != null -> {
+                    val p = Cell.parse(range.groupValues[1][0], range.groupValues[2]) ?: throw CellError("Ref ERROR")
+                    val q = Cell.parse(range.groupValues[3][0], range.groupValues[4]) ?: throw CellError("Ref ERROR")
+                    Area(p, q).cells().mapNotNull(lookup)
+                }
+                cell != null -> listOfNotNull(lookup(Cell.parse(cell.groupValues[1][0], cell.groupValues[2]) ?: throw CellError("Ref ERROR")))
+                else -> listOf(ev.eval(Parser(substitute(a, lookup)).parse()))
+            }
+        }
+        val value = literal(aggregate(m.groupValues[1], values))
+        return text.substring(0, m.range.first) + value + aggregates(text.substring((i + 1).coerceAtMost(text.length)), lookup)
     }
 
     private fun aggregate(fn: String, values: List<Num>): Num {
@@ -116,8 +141,9 @@ class SheetEngine(private val env: Env) {
 
     companion object {
         const val CYCLE = "Circular ERROR"
-        private val AGGREGATE = Regex("(Sum|Mean|Min|Max)\\(([A-E])([1-9][0-9]?):([A-E])([1-9][0-9]?)\\)?")
-        private val REFERENCE = Regex("(?<![A-Za-z])([A-E])([1-9][0-9]?)(?![0-9])")
+        private val AGGREGATE = Regex("(Sum|Mean|Min|Max)\\(")
+        private val RANGE = Regex("([A-E])([1-9][0-9]*):([A-E])([1-9][0-9]*)")
+        private val REFERENCE = Regex("(?<![A-Za-z])([A-E])([1-9][0-9]*)") // A46 and beyond: Ref ERROR, not A × 46
 
         /** A literal the parser reads back as the same value. */
         fun literal(n: Num): String = when (n) {
@@ -133,12 +159,12 @@ class SheetEngine(private val env: Env) {
         fun references(source: String): Set<Cell> {
             val text = source.replace("$", "")
             val out = HashSet<Cell>()
-            AGGREGATE.findAll(text).forEach { m ->
-                val a = Cell.parse(m.groupValues[2][0], m.groupValues[3]) ?: return@forEach
-                val b = Cell.parse(m.groupValues[4][0], m.groupValues[5]) ?: return@forEach
+            RANGE.findAll(text).forEach { m ->
+                val a = Cell.parse(m.groupValues[1][0], m.groupValues[2]) ?: return@forEach
+                val b = Cell.parse(m.groupValues[3][0], m.groupValues[4]) ?: return@forEach
                 for (c in minOf(a.col, b.col)..maxOf(a.col, b.col)) for (r in minOf(a.row, b.row)..maxOf(a.row, b.row)) out += Cell(c, r)
             }
-            REFERENCE.findAll(AGGREGATE.replace(text, "")).forEach { m -> Cell.parse(m.groupValues[1][0], m.groupValues[2])?.let(out::add) }
+            REFERENCE.findAll(RANGE.replace(text, "")).forEach { m -> Cell.parse(m.groupValues[1][0], m.groupValues[2])?.let(out::add) }
             return out
         }
     }

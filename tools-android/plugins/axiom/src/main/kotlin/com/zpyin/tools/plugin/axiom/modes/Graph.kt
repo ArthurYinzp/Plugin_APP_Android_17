@@ -264,8 +264,8 @@ class GraphState(private val store: FileStore, private val scope: CoroutineScope
     suspend fun load() {
         val text = store.read("graph")
         if (text.isNullOrEmpty()) {
-            // Friendly starter curve so opening Graph mode immediately shows an interactive plot.
-            slots[0].field.setPlain("sin(x)")
+            // A starter curve that looks right in every angle unit (sin x in degrees is almost a flat line).
+            slots[0].field.setPlain("x²−2")
             scheduleCompute(0)
             return
         }
@@ -329,7 +329,7 @@ private fun curveColors(): List<Color> = listOf(
 )
 
 @Composable
-fun GraphScreen(state: GraphState, options: FormatOptions, wide: Boolean, modifier: Modifier = Modifier) {
+fun GraphScreen(state: GraphState, options: FormatOptions, wide: Boolean, modifier: Modifier = Modifier, onAngle: () -> Unit = {}) {
     val s = LocalStrings.current
     val colors = curveColors()
 
@@ -379,6 +379,7 @@ fun GraphScreen(state: GraphState, options: FormatOptions, wide: Boolean, modifi
                 Chip("+", false) { state.zoom(1.5) }
                 Chip(s.fitY, false) { state.fitY() }
                 Chip(s.reset, false) { state.resetView() }
+                Chip(options.angle.label, false) { onAngle() }
             }
             Spacer(Modifier.height(8.dp))
             InteractiveGraphCanvas(
@@ -516,8 +517,8 @@ private fun InteractiveGraphCanvas(state: GraphState, colors: List<Color>, modif
                 fun px(v: Double) = (left + (v - xAxis.min) / xSpan * w).toFloat()
                 fun py(v: Double) = (top + (yAxis.max - v) / ySpan * h).toFloat()
 
-                val xTicks = xAxis.ticks().map { t -> px(t) to measurer.measure(tick(t), style) }
-                val yTicks = yAxis.ticks().map { t -> py(t) to measurer.measure(tick(t), style) }
+                val xTicks = xAxis.ticks().map { t -> px(t) to measurer.measure(tick(t, xAxis.step), style) }
+                val yTicks = yAxis.ticks().map { t -> py(t) to measurer.measure(tick(t, yAxis.step), style) }
                 val lineStroke = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
                 val borderStroke = Stroke(1f)
                 val dotR = 3.5.dp.toPx()

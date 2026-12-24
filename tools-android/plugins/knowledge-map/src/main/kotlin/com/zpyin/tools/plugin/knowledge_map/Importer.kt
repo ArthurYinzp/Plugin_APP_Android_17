@@ -15,10 +15,16 @@ internal class ContentStore(private val home: File) {
     val root = File(home, "content")
     private val incoming = File(home, "incoming")
     private val previous = File(home, "previous")
+    /** Where the picked zip is copied to while it is imported. */
+    val download = File(home, "import.zip")
 
     /** The live atlas, or null if nothing has been imported. */
     fun open(): Atlas? {
         if (!root.exists() && previous.exists()) previous.renameTo(root)
+        // Left over if the app was killed during an import.
+        incoming.deleteRecursively()
+        previous.deleteRecursively()
+        download.delete()
         return if (File(root, Atlas.MANIFEST).isFile) Atlas.read(root) else null
     }
 
@@ -43,16 +49,16 @@ internal class ContentStore(private val home: File) {
     }
 
     private fun unpack(zip: ZipFile, onEntry: () -> Unit) {
-        val entries = zip.entries().asSequence().filterNot { it.isDirectory }.toList()
+        val entries = zip.entries().asSequence().filterNot { it.isDirectory }.map { it.name.replace('\\', '/') to it }.toList() // some Windows tools write \
         // The folder may be zipped itself or by its contents, so the atlas can start at any depth.
-        val prefix = entries.map { it.name }.filter { it == Atlas.MANIFEST || it.endsWith("/" + Atlas.MANIFEST) }
+        val prefix = entries.map { it.first }.filter { it == Atlas.MANIFEST || it.endsWith("/" + Atlas.MANIFEST) }
             .filterNot { it.startsWith("__MACOSX/") }.minByOrNull { it.length }?.removeSuffix(Atlas.MANIFEST) ?: throw NotAnAtlas()
         val base = incoming.canonicalFile
         var left = MAX_BYTES
         val buffer = ByteArray(1 shl 16)
-        for (entry in entries) {
-            if (!entry.name.startsWith(prefix)) continue
-            val path = entry.name.removePrefix(prefix)
+        for ((name, entry) in entries) {
+            if (!name.startsWith(prefix)) continue
+            val path = name.removePrefix(prefix)
             if (path.split('/').any { it.startsWith('.') || it in SKIPPED }) continue
             onEntry()
             val target = File(base, path).canonicalFile

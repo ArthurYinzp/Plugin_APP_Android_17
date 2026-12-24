@@ -2,6 +2,7 @@ package com.zpyin.tools.plugin.particles
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import android.hardware.display.DisplayManager
 import android.opengl.GLSurfaceView
 import android.view.MotionEvent
 import android.view.Surface
@@ -18,6 +19,22 @@ internal class FluidView(context: Context) : GLSurfaceView(context) {
     private val lastY = FloatArray(MAX_POINTERS)
     private val hues = FloatArray(MAX_POINTERS)
     private val rnd = Random(System.nanoTime())
+    /** Called on the main thread when the device can't run the shaders. */
+    var onFailure: () -> Unit = {}
+
+    /** The rate can change while visible (battery saver); quality must not be stepped down for that. */
+    private val displays = context.getSystemService(DisplayManager::class.java)
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (displayId == display?.displayId) readRefreshRate()
+        }
+    }
+
+    private fun readRefreshRate() {
+        renderer.displayRefreshRate = (display?.refreshRate ?: 60f).coerceAtLeast(30f)
+    }
 
     init {
         setEGLContextClientVersion(3)
@@ -30,13 +47,22 @@ internal class FluidView(context: Context) : GLSurfaceView(context) {
             if (surface.isValid) surface.setFrameRate(fps, Surface.FRAME_RATE_COMPATIBILITY_DEFAULT, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS)
         }
         renderer.onFailed = {
-            post { renderMode = RENDERMODE_WHEN_DIRTY }
+            post {
+                renderMode = RENDERMODE_WHEN_DIRTY
+                onFailure()
+            }
         }
     }
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        renderer.displayRefreshRate = (display?.refreshRate ?: 60f).coerceAtLeast(30f)
+        readRefreshRate()
+        displays.registerDisplayListener(displayListener, null)
+    }
+
+    override fun onDetachedFromWindow() {
+        displays.unregisterDisplayListener(displayListener)
+        super.onDetachedFromWindow()
     }
 
     override fun onPause() {
@@ -46,7 +72,7 @@ internal class FluidView(context: Context) : GLSurfaceView(context) {
     }
 
     override fun onResume() {
-        renderer.displayRefreshRate = (display?.refreshRate ?: 60f).coerceAtLeast(30f)
+        readRefreshRate()
         super.onResume()
     }
 

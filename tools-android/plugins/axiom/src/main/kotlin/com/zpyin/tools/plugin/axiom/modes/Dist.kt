@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zpyin.tools.plugin.axiom.Field
+import com.zpyin.tools.plugin.axiom.FileStore
 import com.zpyin.tools.plugin.axiom.InputTarget
 import com.zpyin.tools.plugin.axiom.LocalStrings
 import com.zpyin.tools.plugin.axiom.edit.FormatOptions
@@ -57,9 +58,12 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
-enum class Dist(val label: String, val discrete: Boolean, val inverse: Boolean) {
-    NORMAL("Normal", false, true), BINOMIAL("Binomial", true, true), POISSON("Poisson", true, true),
-    T("Student t", false, false), CHI2("χ²", false, false), F("F", false, false),
+enum class Dist(val label: String, val discrete: Boolean) {
+    NORMAL("Normal", false), BINOMIAL("Binomial", true), POISSON("Poisson", true),
+    T("Student t", false), CHI2("χ²", false), F("F", false);
+
+    /** Tails the inverse offers; a central area only makes sense for a symmetric distribution. */
+    val tails: List<Tail> get() = if (this == NORMAL || this == T) Tail.entries else listOf(Tail.LEFT, Tail.RIGHT)
 }
 
 enum class DistFn(val label: String) { PD("PD"), CD("CD"), INV("Inverse") }
@@ -67,7 +71,7 @@ enum class DistFn(val label: String) { PD("PD"), CD("CD"), INV("Inverse") }
 class DistOutcome(val value: Double, val text: String, val describe: String, val plot: Triple<Axis, Axis, List<Series>>?)
 
 /** Distribution mode: one set of parameter fields per distribution, results update as you type. */
-class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
+class DistState(private val store: FileStore, private val scope: CoroutineScope, private val env: () -> Env) {
     var dist by mutableStateOf(Dist.NORMAL)
         private set
     var fn by mutableStateOf(DistFn.CD)
@@ -86,12 +90,31 @@ class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
         Dist.NORMAL -> when (fn) { DistFn.PD -> listOf("x", "σ", "μ"); DistFn.CD -> listOf("Lower", "Upper", "σ", "μ"); DistFn.INV -> listOf("Area", "σ", "μ") }
         Dist.BINOMIAL -> when (fn) { DistFn.PD -> listOf("x", "N", "p"); DistFn.CD -> listOf("Lower", "Upper", "N", "p"); DistFn.INV -> listOf("Area", "N", "p") }
         Dist.POISSON -> when (fn) { DistFn.PD -> listOf("x", "λ"); DistFn.CD -> listOf("Lower", "Upper", "λ"); DistFn.INV -> listOf("Area", "λ") }
-        Dist.T -> if (fn == DistFn.PD) listOf("x", "df") else listOf("Lower", "Upper", "df")
-        Dist.CHI2 -> if (fn == DistFn.PD) listOf("x", "df") else listOf("Lower", "Upper", "df")
-        Dist.F -> if (fn == DistFn.PD) listOf("x", "n₁", "n₂") else listOf("Lower", "Upper", "n₁", "n₂")
+        Dist.T, Dist.CHI2 -> ends() + "df"
+        Dist.F -> ends() + listOf("n₁", "n₂")
     }
 
-    fun field(p: String): Field = fields.getOrPut("${dist.name}.$p") {
+    private fun ends() = when (fn) { DistFn.PD -> listOf("x"); DistFn.CD -> listOf("Lower", "Upper"); DistFn.INV -> listOf("Area") }
+
+    suspend fun load() {
+        store.read("dist")?.lines()?.let { l ->
+            val head = l.first().split('\t')
+            dist = Dist.entries.firstOrNull { it.name == head[0] } ?: dist
+            fn = DistFn.entries.firstOrNull { it.name == head.getOrNull(1) } ?: fn
+            tail = Tail.entries.firstOrNull { it.name == head.getOrNull(2) && it in dist.tails } ?: tail
+            for (line in l.drop(1)) {
+                val key = line.substringBefore('\t')
+                val d = Dist.entries.firstOrNull { it.name == key.substringBefore('.') } ?: continue
+                field(key.substringAfter('.'), d).load(line.substringAfter('\t'))
+            }
+        }
+        compute()
+    }
+
+    private fun save() = store.write("dist", (listOf("${dist.name}\t${fn.name}\t${tail.name}") +
+        fields.entries.map { "${it.key}\t${it.value.encoded()}" }).joinToString("\n"))
+
+    fun field(p: String, dist: Dist = this.dist): Field = fields.getOrPut("${dist.name}.$p") {
         val default = when (p) {
             "σ" -> "1"; "μ" -> "0"; "N" -> "10"; "p" -> "0.5"; "λ" -> "3"; "df" -> "10"; "n₁" -> "5"; "n₂" -> "10"; "Area" -> "0.95"
             "Lower" -> when (dist) { Dist.NORMAL, Dist.T -> "-1"; Dist.BINOMIAL, Dist.POISSON -> "0"; else -> "0" }
@@ -100,7 +123,7 @@ class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
         }
         Field().also { f ->
             f.setPlain(default)
-            f.onEdit = { compute() }
+            f.onEdit = { compute(); save() }
             f.onEnter = {
                 val ps = params()
                 val i = ps.indexOfFirst { field(it) === f }
@@ -113,20 +136,23 @@ class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
 
     fun select(d: Dist) {
         dist = d
-        if (fn == DistFn.INV && !d.inverse) fn = DistFn.CD
+        if (tail !in d.tails) tail = Tail.LEFT
         active = null
         compute()
+        save()
     }
 
     fun select(f: DistFn) {
         fn = f
         active = null
         compute()
+        save()
     }
 
     fun select(t: Tail) {
         tail = t
         compute()
+        save()
     }
 
     fun compute() {
@@ -179,20 +205,29 @@ class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
             }
             Dist.BINOMIAL -> when (f) {
                 DistFn.PD -> Distributions.binomialPd(x!!, g("N"), g("p"))
-                DistFn.CD -> Distributions.binomialCd(lo!!, hi!!, g("N"), g("p"))
+                DistFn.CD -> Distributions.binomialCd(min(lo!!, hi!!), max(lo, hi), g("N"), g("p"))
                 DistFn.INV -> Distributions.binomialInv(area!!, g("N"), g("p"))
             }
             Dist.POISSON -> when (f) {
                 DistFn.PD -> Distributions.poissonPd(x!!, g("λ"))
-                DistFn.CD -> Distributions.poissonCd(lo!!, hi!!, g("λ"))
+                DistFn.CD -> Distributions.poissonCd(min(lo!!, hi!!), max(lo, hi), g("λ"))
                 DistFn.INV -> Distributions.poissonInv(area!!, g("λ"))
             }
-            Dist.T -> if (f == DistFn.PD) Distributions.studentTPd(x!!, g("df"))
-            else Distributions.studentTCdf(max(lo!!, hi!!), g("df")) - Distributions.studentTCdf(min(lo, hi), g("df"))
-            Dist.CHI2 -> if (f == DistFn.PD) Distributions.chiSquarePd(x!!, g("df"))
-            else Distributions.chiSquareCdf(max(lo!!, hi!!), g("df")) - Distributions.chiSquareCdf(min(lo, hi), g("df"))
-            Dist.F -> if (f == DistFn.PD) Distributions.fPd(x!!, g("n₁"), g("n₂"))
-            else Distributions.fCdf(max(lo!!, hi!!), g("n₁"), g("n₂")) - Distributions.fCdf(min(lo, hi), g("n₁"), g("n₂"))
+            Dist.T -> when (f) {
+                DistFn.PD -> Distributions.studentTPd(x!!, g("df"))
+                DistFn.CD -> Distributions.studentTCd(min(lo!!, hi!!), max(lo, hi), g("df"))
+                DistFn.INV -> Distributions.studentTInv(area!!, g("df"), tail)
+            }
+            Dist.CHI2 -> when (f) {
+                DistFn.PD -> Distributions.chiSquarePd(x!!, g("df"))
+                DistFn.CD -> Distributions.chiSquareCd(min(lo!!, hi!!), max(lo, hi), g("df"))
+                DistFn.INV -> Distributions.chiSquareInv(area!!, g("df"), tail)
+            }
+            Dist.F -> when (f) {
+                DistFn.PD -> Distributions.fPd(x!!, g("n₁"), g("n₂"))
+                DistFn.CD -> Distributions.fCd(min(lo!!, hi!!), max(lo, hi), g("n₁"), g("n₂"))
+                DistFn.INV -> Distributions.fInv(area!!, g("n₁"), g("n₂"), tail)
+            }
         }
         if (value.isNaN()) throw com.zpyin.tools.plugin.axiom.engine.MathError()
         fun n(v: Double) = numText(v, o)
@@ -203,6 +238,7 @@ class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
                 d.discrete -> "min x : P(X ≤ x) ≥ ${n(area!!)}"
                 tail == Tail.LEFT -> "P(X ≤ x) = ${n(area!!)}"
                 tail == Tail.RIGHT -> "P(X ≥ x) = ${n(area!!)}"
+                d == Dist.T -> "P(|X| ≤ x) = ${n(area!!)}"
                 else -> "P(|X − μ| ≤ x − μ) = ${n(area!!)}"
             }
         }
@@ -263,7 +299,7 @@ class DistState(private val scope: CoroutineScope, private val env: () -> Env) {
             DistFn.INV -> when (tail) {
                 Tail.LEFT -> { t -> t <= value }
                 Tail.RIGHT -> { t -> t >= value }
-                Tail.CENTER -> { t -> abs(t - g("μ")) <= abs(value - g("μ")) }
+                Tail.CENTER -> (p["μ"] ?: 0.0).let { mu -> { t -> abs(t - mu) <= abs(value - mu) } }
             }
         }
         val finite = ys.filter { it.isFinite() }
@@ -282,10 +318,10 @@ fun DistScreen(state: DistState, wide: Boolean, modifier: Modifier = Modifier) {
         Card(m) {
             SectionLabel(s.distribution)
             ChipRow(Modifier.padding(top = 8.dp)) { Dist.entries.forEach { d -> Chip(d.label, state.dist == d) { state.select(d) } } }
-            Segmented(DistFn.entries.filter { it != DistFn.INV || state.dist.inverse }, state.fn, { it.label },
+            Segmented(DistFn.entries.toList(), state.fn, { it.label },
                 Modifier.fillMaxWidth().padding(top = 12.dp)) { state.select(it) }
             if (state.fn == DistFn.INV && !state.dist.discrete) {
-                Segmented(Tail.entries, state.tail, { when (it) { Tail.LEFT -> s.tailLeft; Tail.RIGHT -> s.tailRight; Tail.CENTER -> s.tailCenter } },
+                Segmented(state.dist.tails, state.tail, { when (it) { Tail.LEFT -> s.tailLeft; Tail.RIGHT -> s.tailRight; Tail.CENTER -> s.tailCenter } },
                     Modifier.fillMaxWidth().padding(top = 8.dp)) { state.select(it) }
             }
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

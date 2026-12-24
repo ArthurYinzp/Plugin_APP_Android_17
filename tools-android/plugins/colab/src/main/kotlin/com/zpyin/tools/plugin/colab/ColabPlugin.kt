@@ -199,10 +199,10 @@ private fun ColabScreen(state: ColabState, res: Resources, onClose: () -> Unit) 
     }
 
     if (adding) {
-        NotebookDialog(res, null, onDismiss = { adding = false }) { state.put(it); adding = false }
+        NotebookDialog(res, null, state.notebooks.orEmpty(), onDismiss = { adding = false }) { state.put(it); adding = false }
     }
     renaming?.let { notebook ->
-        NotebookDialog(res, notebook, onDismiss = { renaming = null }) { state.put(it); renaming = null }
+        NotebookDialog(res, notebook, emptyList(), onDismiss = { renaming = null }) { state.put(it); renaming = null }
     }
 }
 
@@ -283,13 +283,14 @@ private fun NotebookRow(notebook: Notebook, res: Resources, modifier: Modifier, 
 
 /** Adds a link, or renames [existing]. */
 @Composable
-private fun NotebookDialog(res: Resources, existing: Notebook?, onDismiss: () -> Unit, onSave: (Notebook) -> Unit) {
+private fun NotebookDialog(res: Resources, existing: Notebook?, saved: List<Notebook>, onDismiss: () -> Unit, onSave: (Notebook) -> Unit) {
     var link by remember { mutableStateOf(existing?.url.orEmpty()) }
     var name by remember { mutableStateOf(existing?.title.orEmpty()) }
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val url = remember(link) { existing?.url ?: colabUrl(link) }
-    val suggestion = remember(url) { url?.let { suggestedTitle(it) ?: Notebook(it, "", 0).source } }
+    // Adding a saved link again without a name keeps the name it has.
+    val suggestion = remember(url) { url?.let { u -> saved.firstOrNull { it.url == u }?.title?.ifBlank { null } ?: suggestedTitle(u) ?: Notebook(u, "", 0).source } }
 
     AlertDialog(
         onDismissRequest = onDismiss,

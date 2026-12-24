@@ -57,7 +57,7 @@ tools-android/
     ├── sample/                   ← 每个插件一个模块；sample 是模板
     ├── compass/                  ← 指南针（第一个正式插件）
     ├── particles/                ← GPU 流体粒子 / 藏在里面的时钟（GLES 3）
-    ├── axiom/                    ← 科学计算器：自然显示、精确结果、矩阵/统计/分布/表格等 8 个模式
+    ├── axiom/                    ← 科学计算器：自然显示、精确结果、矩阵/统计/分布/表格等 9 个模式
     └── knowledge-map/            ← 知识地图：导入 zip，可拖动的图谱 + 离线课程页
 ```
 
@@ -234,7 +234,7 @@ cd tools-android
 ./gradlew :plugins:axiom:exportPlugin       # → ../Claude outputs/apk/axiom.tplug
 ./gradlew :plugins:knowledge-map:exportPlugin # → ../Claude outputs/apk/knowledge-map.tplug
 # 单元测试（宿主、SDK、计算器引擎）
-./gradlew :plugin-sdk:testDebugUnitTest :host:testDebugUnitTest :plugins:axiom:testDebugUnitTest
+./gradlew testDebugUnitTest
 
 # 开发时直接推给宿主（回到 Tools 自动导入）
 adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.tools/files/dropins/
@@ -293,7 +293,7 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
 
 1. **M1 宿主主体**（已完成）：工程骨架、`plugin-sdk`、导入 / 删除、签名校验、按需加载、示例插件。
    **compass**（已完成）：指南针。旋转矢量传感器（含倾斜补偿，缺失时依次退回地磁旋转矢量、加速度计 + 磁力计），
-   按屏幕方向换算，磁北，校准提示，水平气泡，过 N/E/S/W 轻震。表盘只绘制一次，转动只是图层变换；
+   按屏幕方向换算（手机竖起超过约 60° 时改用视线方向，不会翻转 180°），磁北，校准提示，水平气泡，过 N/E/S/W 轻震。表盘只绘制一次，转动只是图层变换；
    设备静止时动画停下，不出帧。传感器 50 Hz，只在插件界面前台时运行。
    **particles**（已完成，第 3 版，GPU）：流体 + 粒子，始终纯黑背景（OLED），除了关闭按钮只有右上角一个淡色切换 Random / Clock（记在插件数据目录）。
    **需要 OpenGL ES 3.0**（半精度浮点渲染目标、transform feedback；清单里声明了 `glEsVersion 0x00030000`）。`GLSurfaceView` + EGL 3，暂停时保留上下文。
@@ -308,10 +308,10 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
    帧时间超标时自动降级：52 万粒子 → 26 万 → 13 万 + 染料 640。Mac（Apple M5，Chrome WebGL2 / ANGLE Metal，同一套着色器）
    在平板原生 2960×1848 下实测约 5.6 ms/帧（流体 + 后处理约 1.1 ms，粒子绘制占大头）；平板上的实际值要在真机确认。
    **axiom**（全面升级，9 个模式）：原创设计的科学 & 图形计算器（靛蓝强调色、纯黑 OLED 背景，不复制任何品牌的按键布局和外观）。
-   引擎全部自写、在 JVM 上单元测试：Pratt 解析（隐式乘法、一元负号、后缀 ! % ² ³ ⁻¹、右结合 ^、ᴇ 记数法）；
+   引擎全部自写、在 JVM 上单元测试：Pratt 解析（隐式乘法、一元负号、后缀 ! % ² ³ ⁻¹、右结合 ^（上标模板是独立的指数，2³! 就是 (2³)!）、ᴇ 记数法）；
    精确模式（有理数、带分数 a b/c、a+b√r 根式、π 的倍数、质因数分解 FACT、度分秒 °′″ 与 `dms()`、S⇔D 切换）与小数模式（Norm1/2、Fix、Sci、ENG）；复数（i、a+bi、r∠θ、abs/arg/conj，Deg/Rad/Grad）；
    常用函数（三角/反三角/sec/csc/cot/双曲、log/log₂/ln/logₐ、根、阶乘、nPr/nCr、取整、gcd/lcm/mod、Pol/Rec、Ran#/RanInt）；
-   微积分 d/dx（复步长或 Ridders）、∫（自适应 Gauss–Kronrod 15）、Σ、Π；SOLVE（4 次以内多项式给出全部根，含精确根和复根；其他方程用阻尼牛顿 + 扫描二分）；
+   微积分 d/dx（按求导法则做自动微分，不适用时用 Ridders 差分）、∫（全局自适应 Gauss–Kronrod 15，端点奇点做变换，发散时报 Math ERROR）、Σ、Π；SOLVE（4 次以内多项式给出全部根，含精确根和复根；其他方程用阻尼牛顿 + 扫描二分）；
    2–4 元线性方程组；变量 A–F、x、y、M、Ans、PreAns，支持变量总览弹窗查看/插入/单项清除，STO / M+ / M−；Base-N（32 位补码，and/or/xor/xnor/Not/Neg）；
    Math ERROR / Syntax ERROR，语法错误时光标跳到出错位置。
    显示与交互：自绘的二维公式编辑树（分数、根号、上标、∫ / Σ / Π / d/dx 模板、绝对值），光标可用方向键或点按移动；输入时提供防抖实时预览（点按直接确认）；支持撤销/重做（含误按 AC 恢复）；**计算出结果后继续做后续运算时保留原式（按优先级自动补括号，按分数键将整式置为分子），不再强制替换成 `Ans`**；顶部状态栏可直接点按切换角度制与复数模式；结果栏支持一键复制、S⇔D、带分数、质因数分解、度分秒切换；历史记录支持回填编辑与一键复制。
@@ -320,17 +320,18 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
    矩阵 MatA–D（最大 4×4）+ MatAns，元素可以是复数：加减乘、数乘、det、迹 Tr、伴随矩阵 Adj、Trn、共轭转置 Trnᴴ、逆、Iden、Rref、Rank、整数次幂、逐元素绝对值；向量 VctA–D（2D/3D）+ VctAns：加减、数乘、Dot、Cross、Angle、UnitV、Norm。
    统计：单变量和成对 x–y 数据，可选频数列；n、均值、Σx、Σx²、总体/样本标准差、min、Q1、中位数、Q3、max；
    频数可以是小数（此时四分位数用加权分位数）；回归 a+bx、二次、ln x、e^x、ab^x、ax^b、1/x，给出系数和 r、r²，可求 x̂ / ŷ；散点图带拟合曲线（静态 Canvas）。
-   分布：正态 PD/CD/逆（左、右、中心尾）、二项 PD/CD/逆、泊松 PD/CD/逆，另有 t、χ²、F 的 PD/CD；自写 erf、正则化 Γ / B 函数，逆用二分；输入即算，带分布图。
+   分布：正态 PD/CD/逆（左、右、中心尾）、二项 PD/CD/逆、泊松 PD/CD/逆，t、χ²、F 的 PD/CD/逆；自写 erf、正则化 Γ / B 函数和鞍点展开（N 很大时仍保持精度），逆用二分；输入即算，带分布图，参数会保存。
    数值表：f(x) 和可选 g(x)，起点/终点/步长（最多 45 行），附 f 的曲线图（只在内容变化时重绘）。
-   单位：12 类（长度、面积、体积、质量、速度、压强、能量、功率、温度、角度、时间、数据），点哪一行就从哪个单位换算；49 个 CODATA 2018 常数，↗ 插入计算器。
-   电子表格：A–E × 45 行，数字或公式（A1 引用，Sum/Mean/Min/Max 区域），改动即重算，循环引用标 Circular ERROR；长按单元格（或打开 Select range）选中矩形区域，可复制、剪切、粘贴、清除，向下填充 / 向右填充；复制和填充按相对位置调整 A1 引用，`$A$1` 这类绝对引用保持不变，剪切粘贴则原样移动公式，移出表格的引用显示 #REF!。
+   单位：12 类（长度、面积、体积、质量、速度、压强、能量、功率、温度、角度、时间、数据），点哪一行就从哪个单位换算；49 个 CODATA 2022 常数，↗ 插入计算器。
+   电子表格：A–E × 45 行，数字或公式（A1 引用，Sum/Mean/Min/Max 可混用区域、单元格和数值，如 Sum(A1:B5,C1)），改动即重算，循环引用标 Circular ERROR；长按单元格（或打开 Select range）选中矩形区域，可复制、剪切、粘贴、清除，向下填充 / 向右填充；复制和填充按相对位置调整 A1 引用，`$A$1` 这类绝对引用保持不变，剪切粘贴则原样移动公式，移出表格的引用显示 #REF!。
    矩阵和向量的计算结果也进入历史记录（带 Matrix / Vector 标签），点一下回到对应模式重新编辑。溢出（如 10^400、200!）一律显示 Math ERROR。
    **界面重做**：纯黑 OLED 深色 + 浅色两套主题跟随系统，靛蓝强调色；圆角按键按数字 / 运算符 / 等号 / 功能分色阶，8dp 网格、等宽数字；
    按下只有轻微缩放（无常驻动画），结果淡入上移；平板横屏左侧导航栏（图标 + 文字）、中间内容、右侧键盘，竖屏顶部模式条 + 内容 + 键盘；全面屏透明系统栏，触控目标 ≥ 48dp。
+   精度对照：`plugins/axiom/src/test/oracle/make_oracle.py` 用 mpmath 生成参考值 `oracle.tsv`（含随机表达式、方程、回归），`OracleTest` 逐条比较引擎结果；改过脚本后重新运行它即可。
    截图测试：`./gradlew :plugins:axiom:testDebugUnitTest -Paxiom.screens=true` 用 Robolectric 原生绘制把 9 个模式的深浅色、横竖屏（共 36 张）渲染到 `Claude outputs/screens/axiom/`（默认跳过）。
-   **knowledge-map**（1.0.0）：导入 Knowledge Map 文件夹的 zip（自动找到 `_km/manifest.js`，先完整解压检查再替换旧内容）。
+   **knowledge-map**（1.1.0）：导入 Knowledge Map 文件夹的 zip（自动找到 `_km/manifest.js`，先完整解压检查再替换旧内容）。
    图谱、目录、搜索、进度和标记是原生 Compose；图谱的连线来自 `_km/ctl/x*.js` 里的 `pre`（先学哪一页）。
-   课程正文（公式、滑块、动画）本身是 JavaScript，在 WebView 里离线运行，去掉网页自带的顶栏、侧栏和翻页；页面由 `Pages.kt` 从插件数据目录读出，不联网。
+   课程正文（公式、滑块、动画）本身是 JavaScript，在 WebView 里离线运行，去掉网页自带的顶栏和侧栏，由原生界面提供同样的功能：每个界面都能切换中英/EN/中文和明暗（跟随系统/浅色/深色），课程页内可打开目录并搜索；页面由 `Pages.kt` 从插件数据目录读出，不联网。
    **内容是个人资料，不进 git**：测试用虚构内容；加 `-Pkm.zip=<zip 路径>` 才用真实内容测试，并把界面截图写到 `Claude outputs/screens/knowledge-map/`。
 2. **M2 第一个插件**：cycloid，完成 Baseline Profile 和性能预算测量。
 3. **M3 其余计算插件**：rv-reducer、humanoid。

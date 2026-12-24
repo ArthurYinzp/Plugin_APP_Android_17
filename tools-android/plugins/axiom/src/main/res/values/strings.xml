@@ -73,7 +73,7 @@
     <string name="convert">Convert</string>
     <string name="units_hint">Tap a unit to convert from it. ↗ inserts the value into the calculator.</string>
     <string name="sheet_placeholder">Number or formula, e.g. Sum(A1:A5)</string>
-    <string name="sheet_hint">Cells A1–E45. Use A1 references and Sum, Mean, Min, Max over ranges such as A1:B5. Long-press a cell (or turn on Select range) to select a block. Copy and fill move references; $A$1 stays fixed.</string>
+    <string name="sheet_hint">Cells A1–E45. Use A1 references and Sum, Mean, Min, Max over ranges, cells and numbers, such as Sum(A1:B5,C1). Long-press a cell (or turn on Select range) to select a block. Copy and fill move references; $A$1 stays fixed.</string>
     <string name="clear_sheet_title">Clear the sheet?</string>
     <string name="clear_sheet_body">Every cell will be emptied. This can\'t be undone.</string>
     <string name="mode_calc">Calculate</string>

@@ -20,7 +20,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,9 +87,8 @@ private fun rebuild(m: DisplayMode, n: Int): DisplayMode = if (m is DisplayMode.
 
 /** Coefficients of an n×n linear system; entries accept expressions such as 1/3 or √2. */
 @Composable
-fun SystemDialog(n: Int, onSolve: (List<List<String>>) -> Unit, onDismiss: () -> Unit) {
+fun SystemDialog(n: Int, cells: SnapshotStateList<String>, onSolve: (List<List<String>>) -> Unit, onDismiss: () -> Unit) {
     val t = LocalStrings.current
-    val cells = remember(n) { mutableStateListOf(*Array(n * (n + 1)) { "" }) }
     val names = "xyzt"
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -100,7 +99,12 @@ fun SystemDialog(n: Int, onSolve: (List<List<String>>) -> Unit, onDismiss: () ->
                 Text(t.solve, style = Type.label, color = Palette.accentLight)
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text(t.cancel, style = Type.label, color = Palette.dim) } },
+        dismissButton = {
+            if (cells.any { it.isNotEmpty() }) TextButton(onClick = { for (i in cells.indices) cells[i] = "" }) {
+                Text(t.clear, style = Type.label, color = Palette.danger)
+            }
+            TextButton(onClick = onDismiss) { Text(t.cancel, style = Type.label, color = Palette.dim) }
+        },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Column(Modifier.horizontalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -42,6 +42,12 @@ internal class MapLayout(course: Course) {
         }
     }
 
+    /** [bounds] with the nodes the user dragged past the edge, so they can still be reached. */
+    fun bounds(course: Course, moved: Map<String, Offset>): Rect = course.topics.fold(bounds) { r, t ->
+        val p = moved[t.key] ?: return@fold r
+        Rect(minOf(r.left, p.x), minOf(r.top, p.y), max(r.right, p.x + NODE.width), max(r.bottom, p.y + NODE.height))
+    }
+
     companion object {
         val NODE = Size(208f, 68f)
         const val HEADING = 44f
