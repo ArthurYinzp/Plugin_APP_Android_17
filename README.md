@@ -58,6 +58,8 @@ tools-android/
     ├── compass/                  ← 指南针（第一个正式插件）
     ├── particles/                ← GPU 流体粒子 / 藏在里面的时钟（GLES 3）
     ├── axiom/                    ← 科学计算器：自然显示、精确结果、矩阵/统计/分布/表格等 9 个模式
+    ├── fx-991cw/                 ← 考试计算器：按键、布局、菜单和显示都照 fx-991CW 制作
+    ├── fx-991cnx/                ← 考试计算器：按键、布局、中文菜单和显示都照 fx-991CN X 制作
     └── knowledge-map/            ← 知识地图：导入 zip，可拖动的图谱 + 离线课程页
 ```
 
@@ -232,6 +234,8 @@ cd tools-android
 ./gradlew :plugins:compass:exportPlugin     # → ../Claude outputs/apk/compass.tplug
 ./gradlew :plugins:particles:exportPlugin   # → ../Claude outputs/apk/particles.tplug
 ./gradlew :plugins:axiom:exportPlugin       # → ../Claude outputs/apk/axiom.tplug
+./gradlew :plugins:fx-991cw:exportPlugin    # → ../Claude outputs/apk/fx-991cw.tplug
+./gradlew :plugins:fx-991cnx:exportPlugin   # → ../Claude outputs/apk/fx-991cnx.tplug
 ./gradlew :plugins:knowledge-map:exportPlugin # → ../Claude outputs/apk/knowledge-map.tplug
 # 单元测试（宿主、SDK、计算器引擎）
 ./gradlew testDebugUnitTest
@@ -329,6 +333,10 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
    按下只有轻微缩放（无常驻动画），结果淡入上移；平板横屏左侧导航栏（图标 + 文字）、中间内容、右侧键盘，竖屏顶部模式条 + 内容 + 键盘；全面屏透明系统栏，触控目标 ≥ 48dp。
    精度对照：`plugins/axiom/src/test/oracle/make_oracle.py` 用 mpmath 生成参考值 `oracle.tsv`（含随机表达式、方程、回归），`OracleTest` 逐条比较引擎结果；改过脚本后重新运行它即可。
    截图测试：`./gradlew :plugins:axiom:testDebugUnitTest -Paxiom.screens=true` 用 Robolectric 原生绘制把 9 个模式的深浅色、横竖屏（共 36 张）渲染到 `Claude outputs/screens/axiom/`（默认跳过）。
+   **fx-991cw**（1.0.0）：照 fx-991CW 制作的考试计算器，13 个应用。`Machine` 是纯 Kotlin 的整机状态机（按键进、192×63 点阵出），`Case` 画机身，`CalculatorPlugin` 接触摸和生命周期。
+   `ManualTest` 按说明书逐键操作并与说明书截图逐点比对；截图不在项目里，用 `-Pfx.figures=<目录>` 指定，不指定就跳过，剩余差异记在 `Figures.KNOWN`。界面截图：`-Pfx.screens=true`。
+   机身文字含第三方商标，只供个人使用；公开发布前把 `Keyboard.kt` 里的 MAKER / MODEL / SERIES 以及插件名和说明里的型号改掉。
+   **fx-991cnx**（1.0.0）：照 fx-991CN X（中文菜单版）制作，10 个模式，结构与 fx-991cw 相同，计算内核是各自独立的一份。测试时加 `-Pfx.figures=<目录>` 可与教程截图逐点比对，加 `-Pfx.screens=true` 可输出机身截图到 `Claude outputs/screens/fx-991cnx/`；教程截图有版权，不入库。机身上的品牌字样在 `Keyboard.kt` 开头的四个常量里，公开发布前应清空。
    **knowledge-map**（1.1.0）：导入 Knowledge Map 文件夹的 zip（自动找到 `_km/manifest.js`，先完整解压检查再替换旧内容）。
    图谱、目录、搜索、进度和标记是原生 Compose；图谱的连线来自 `_km/ctl/x*.js` 里的 `pre`（先学哪一页）。
    课程正文（公式、滑块、动画）本身是 JavaScript，在 WebView 里离线运行，去掉网页自带的顶栏和侧栏，由原生界面提供同样的功能：每个界面都能切换中英/EN/中文和明暗（跟随系统/浅色/深色），课程页内可打开目录并搜索；页面由 `Pages.kt` 从插件数据目录读出，不联网。
