@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Knowledge map plugin. Tools imports it and loads it on demand; it is never installed on the system. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/plugin_name">
+        <meta-data android:name="com.zpyin.tools.plugin.API" android:value="1" />
+        <meta-data android:name="com.zpyin.tools.plugin.ID" android:value="${pluginId}" />
+        <meta-data android:name="com.zpyin.tools.plugin.ENTRY" android:value=".KnowledgeMapPlugin" />
+        <meta-data android:name="com.zpyin.tools.plugin.DESCRIPTION" android:resource="@string/plugin_desc" />
+        <meta-data android:name="com.zpyin.tools.plugin.VERSION" android:value="1.0.0" />
+    </application>
+</manifest>

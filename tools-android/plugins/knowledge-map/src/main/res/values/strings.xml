@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="plugin_name">Knowledge Map</string>
+    <string name="plugin_desc">Your study atlas as a map you can move, with every lesson and live animation offline</string>
+</resources>

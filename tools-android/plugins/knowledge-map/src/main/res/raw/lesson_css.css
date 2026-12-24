@@ -1,0 +1,10 @@
+/* Added to every lesson page: the app draws the bars, contents and pager itself, in the app's colours. */
+:root{--side:0px!important;--top:0px!important;--bg:#f3f4f7;--card:#fff;--wash:#e9ebf0;--ink:#0b0d12;--mut:#5b616e;--line:#e2e5eb;--line2:#b9bec9}
+:root[data-theme="dark"]{--bg:#000;--card:#0e0e10;--wash:#1c1c1e;--ink:#eceef3;--mut:#9a9a9e;--line:#2a2a2c;--line2:#3a3a3c;--acc:#a5a8ff}
+:root[data-theme="dark"] :is(.btn.pri,.st.now::before){color:#16135c}
+.top,.side,.scrim,.pager{display:none!important}
+main{margin-left:0!important;padding:16px 16px 40px!important}
+*{-webkit-tap-highlight-color:transparent}
+.btn{height:44px;padding:0 16px}
+.prm{min-height:44px}
+.prm input[type=range]{height:44px}

@@ -57,7 +57,8 @@ tools-android/
     ├── sample/                   ← 每个插件一个模块；sample 是模板
     ├── compass/                  ← 指南针（第一个正式插件）
     ├── particles/                ← GPU 流体粒子 / 藏在里面的时钟（GLES 3）
-    └── axiom/                    ← 科学计算器：自然显示、精确结果、矩阵/统计/分布/表格等 8 个模式
+    ├── axiom/                    ← 科学计算器：自然显示、精确结果、矩阵/统计/分布/表格等 8 个模式
+    └── knowledge-map/            ← 知识地图：导入 zip，可拖动的图谱 + 离线课程页
 ```
 
 ### 公共构建设置（build-logic 统一应用）
@@ -231,6 +232,7 @@ cd tools-android
 ./gradlew :plugins:compass:exportPlugin     # → ../Claude outputs/apk/compass.tplug
 ./gradlew :plugins:particles:exportPlugin   # → ../Claude outputs/apk/particles.tplug
 ./gradlew :plugins:axiom:exportPlugin       # → ../Claude outputs/apk/axiom.tplug
+./gradlew :plugins:knowledge-map:exportPlugin # → ../Claude outputs/apk/knowledge-map.tplug
 # 单元测试（宿主、SDK、计算器引擎）
 ./gradlew :plugin-sdk:testDebugUnitTest :host:testDebugUnitTest :plugins:axiom:testDebugUnitTest
 
@@ -326,6 +328,10 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
    **界面重做**：纯黑 OLED 深色 + 浅色两套主题跟随系统，靛蓝强调色；圆角按键按数字 / 运算符 / 等号 / 功能分色阶，8dp 网格、等宽数字；
    按下只有轻微缩放（无常驻动画），结果淡入上移；平板横屏左侧导航栏（图标 + 文字）、中间内容、右侧键盘，竖屏顶部模式条 + 内容 + 键盘；全面屏透明系统栏，触控目标 ≥ 48dp。
    截图测试：`./gradlew :plugins:axiom:testDebugUnitTest -Paxiom.screens=true` 用 Robolectric 原生绘制把 9 个模式的深浅色、横竖屏（共 36 张）渲染到 `Claude outputs/screens/axiom/`（默认跳过）。
+   **knowledge-map**（1.0.0）：导入 Knowledge Map 文件夹的 zip（自动找到 `_km/manifest.js`，先完整解压检查再替换旧内容）。
+   图谱、目录、搜索、进度和标记是原生 Compose；图谱的连线来自 `_km/ctl/x*.js` 里的 `pre`（先学哪一页）。
+   课程正文（公式、滑块、动画）本身是 JavaScript，在 WebView 里离线运行，去掉网页自带的顶栏、侧栏和翻页；页面由 `Pages.kt` 从插件数据目录读出，不联网。
+   **内容是个人资料，不进 git**：测试用虚构内容；加 `-Pkm.zip=<zip 路径>` 才用真实内容测试，并把界面截图写到 `Claude outputs/screens/knowledge-map/`。
 2. **M2 第一个插件**：cycloid，完成 Baseline Profile 和性能预算测量。
 3. **M3 其余计算插件**：rv-reducer、humanoid。
 4. **M4 word-trainer**：数据库 + xlsx 导入导出。
