@@ -71,7 +71,7 @@ internal data class Settings(
 
 internal enum class Phase { OFF, INSTALLING, STARTING, RUNNING, STOPPING }
 
-internal data class GuestInfo(val release: String, val kernel: String, val desktop: Boolean, val address: String?, val diskFree: Long, val diskTotal: Long)
+internal data class GuestInfo(val release: String, val kernel: String, val desktop: Boolean, val oldDesktop: Boolean, val address: String?, val diskFree: Long, val diskTotal: Long)
 
 /** The text files that set up the guest, read from the plugin package. */
 private class GuestFiles(res: Resources) {
@@ -81,6 +81,7 @@ private class GuestFiles(res: Resources) {
     val agentUnit = read(res.assets, "agent.service").decodeToString().replace("@USER@", USER)
     val desktop = read(res.assets, "desktop.sh").decodeToString()
     val desktopUnit = read(res.assets, "desktop.service").decodeToString().replace("@USER@", USER)
+    val desktopStyle = read(res.assets, "desktop-style.py").decodeToString()
     val installDesktop = read(res.assets, "install-desktop.sh").decodeToString()
 }
 
@@ -335,7 +336,7 @@ internal object Machine {
         val j = c.request("info")
         val addresses = j.getJSONArray("addresses")
         GuestInfo(
-            j.getString("release"), j.getString("kernel"), j.getBoolean("desktop"),
+            j.getString("release"), j.getString("kernel"), j.getBoolean("desktop"), j.getBoolean("oldDesktop"),
             if (addresses.length() > 0) addresses.getString(0) else null, j.getLong("diskFree"), j.getLong("diskTotal"),
         )
     }
@@ -364,6 +365,7 @@ internal object Machine {
             .put("agentUnit", guest.agentUnit)
             .put("desktop", guest.desktop)
             .put("desktopUnit", guest.desktopUnit)
+            .put("desktopStyle", guest.desktopStyle)
             .put("installDesktop", guest.installDesktop)
         files.setup.writeBytes(setupDisk(guest.stage, config.toString().toByteArray()))
     }

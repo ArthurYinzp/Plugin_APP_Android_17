@@ -81,17 +81,18 @@ internal fun DesktopScreen(settings: Settings, text: (Int) -> String, onInstall:
     val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val installed = Machine.info?.desktop == true
+    val old = Machine.info?.oldDesktop == true
+    val dpi = (density.density * 160 * settings.desktopScale / 100 * 0.75f).toInt().coerceIn(96, 240)
     // Even numbers of pixels, at least what Xfce needs to be usable.
     val width = (size.width * settings.desktopScale / 100).coerceAtLeast(640) / 2 * 2
     val height = (size.height * settings.desktopScale / 100).coerceAtLeast(400) / 2 * 2
 
     val typingNow = WindowInsets.ime.getBottom(density) > 0
-    LaunchedEffect(installed, size, settings.desktopScale, typingNow) {
+    LaunchedEffect(installed, old, size, settings.desktopScale, typingNow) {
         // While the on-screen keyboard is open the desktop keeps its size and is only drawn smaller.
-        if (!installed || size == IntSize.Zero || typingNow) return@LaunchedEffect
+        if (!installed || old || size == IntSize.Zero || typingNow) return@LaunchedEffect
         delay(300)
         if (desktop.state == Desktop.State.OFF && desktop.problem == null) {
-            val dpi = (density.density * 160 * settings.desktopScale / 100 * 0.75f).toInt().coerceIn(96, 240)
             desktop.connect(width, height, dpi)
         } else {
             desktop.resize(width, height)
@@ -105,13 +106,14 @@ internal fun DesktopScreen(settings: Settings, text: (Int) -> String, onInstall:
             val bitmap = desktop.bitmap
             when {
                 !installed -> Message(text(R.string.desktop_missing), text(R.string.desktop_install), onInstall)
-                desktop.problem != null -> Message(desktop.problem.orEmpty(), text(R.string.retry)) { desktop.connect(width, height, 120) }
+                old -> Message(text(R.string.desktop_old), text(R.string.desktop_update), onInstall)
+                desktop.problem != null -> Message(desktop.problem.orEmpty(), text(R.string.retry)) { desktop.connect(width, height, dpi) }
                 bitmap == null || desktop.state != Desktop.State.ON -> CircularProgressIndicator()
                 else -> Picture(desktop, bitmap, settings.trackpad) { sink?.showKeyboard() }
             }
             Composing(sink, Modifier.align(Alignment.BottomStart))
         }
-        if (installed) KeyBar(
+        if (installed && !old) KeyBar(
             modifiers,
             onKey = { typing.key(it, 0, 0) },
             onText = { typing.text(it) },

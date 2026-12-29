@@ -3,7 +3,7 @@
 
 Only the Android side (CID 2) is accepted; nothing listens on the network.
 """
-import fcntl, json, os, pty, pwd, shutil, signal, socket, struct, subprocess, sys, termios, threading, time
+import fcntl, glob, json, os, pty, pwd, shutil, signal, socket, struct, subprocess, sys, termios, threading, time
 
 PORT = 5000
 HOST_CID = 2
@@ -56,6 +56,12 @@ def desktop_installed():
     return shutil.which("Xtigervnc") is not None and shutil.which("startxfce4") is not None
 
 
+def desktop_old():
+    """Installed by an earlier version of the app, without the packages desktop-style.py needs."""
+    return desktop_installed() and not (os.path.isdir("/usr/share/themes/Yaru-dark")
+                                        and glob.glob("/usr/lib/*/xfce4/panel/plugins/libdocklike.so"))
+
+
 def addresses():
     try:
         links = json.loads(subprocess.run(["ip", "-j", "-4", "addr"], capture_output=True, timeout=5).stdout)
@@ -72,6 +78,7 @@ def op_info(conn, req):
             release[key] = value.strip('"')
     disk = shutil.disk_usage("/")
     answer(conn, ok=True, release=release.get("PRETTY_NAME", "Ubuntu"), kernel=os.uname().release, desktop=desktop_installed(),
+           oldDesktop=desktop_old(),
            addresses=addresses(), diskTotal=disk.total, diskFree=disk.free, cpus=os.cpu_count())
 
 

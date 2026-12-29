@@ -125,6 +125,7 @@ def main():
     user(cfg["user"])
     write(LIB + "/agent.py", cfg["agent"], 0o755)
     write(LIB + "/desktop.sh", cfg["desktop"], 0o755)
+    write(LIB + "/desktop-style.py", cfg["desktopStyle"])
     write(LIB + "/install-desktop.sh", cfg["installDesktop"], 0o755)
     write("/etc/systemd/system/tools-vm-agent.service", cfg["agentUnit"])
     write("/etc/systemd/system/tools-vm-desktop.service", cfg["desktopUnit"])

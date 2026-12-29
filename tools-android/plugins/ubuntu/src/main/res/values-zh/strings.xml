@@ -40,6 +40,8 @@
     <string name="files">文件</string>
     <string name="settings">设置</string>
     <string name="desktop_missing">还没有安装图形桌面。安装会加入 Xfce、Firefox 和中文字体，在 Ubuntu 里占用约 1.5 GB，需要几分钟。</string>
+    <string name="desktop_old">桌面有了新的现代界面。更新需要下载约 100 MB，你的文件和程序都会保留。</string>
+    <string name="desktop_update">更新桌面</string>
     <string name="desktop_install">安装图形桌面</string>
     <string name="keyboard">键盘</string>
     <string name="copy_from_desktop">把桌面剪贴板复制到 Android</string>
