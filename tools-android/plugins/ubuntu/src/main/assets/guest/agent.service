@@ -1,0 +1,15 @@
+[Unit]
+Description=Tools app connection
+After=systemd-modules-load.service dbus.socket
+
+[Service]
+ExecStartPre=-/sbin/modprobe vmw_vsock_virtio_transport
+ExecStart=/usr/bin/python3 /usr/local/lib/tools-vm/agent.py @USER@
+Restart=always
+RestartSec=1
+# Shells started from the app belong to their own login sessions and survive a restart of this service.
+KillMode=process
+Delegate=yes
+
+[Install]
+WantedBy=multi-user.target

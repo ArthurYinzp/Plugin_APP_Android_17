@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A computer inside a window: the machine within the device. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#99FFFFFF" android:strokeWidth="3" android:strokeLineJoin="round"
+        android:pathData="M36,34h36a5,5 0,0 1,5 5v30a5,5 0,0 1,-5 5h-36a5,5 0,0 1,-5 -5v-30a5,5 0,0 1,5 -5z" />
+    <path android:strokeColor="#FFFFFFFF" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round"
+        android:pathData="M42,46L50,53L42,60M56,61h10" />
+</vector>

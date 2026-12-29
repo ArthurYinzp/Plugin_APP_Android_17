@@ -103,7 +103,7 @@ class PluginTaskService : Service() {
         }
         wakeLock = getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "tools:task")
-            .apply { acquire(MAX_WAKE_MS) }
+            .apply { if (task.type == TaskType.LONG_RUNNING) acquire() else acquire(MAX_WAKE_MS) }
         task.onUpdate = { mainHandler.post { queueRender(task) } }
         task.job.invokeOnCompletion { mainHandler.post { finish(task) } }
         task.job.start()
@@ -214,6 +214,7 @@ class PluginTaskService : Service() {
         private fun serviceType(type: TaskType): Int = when (type) {
             TaskType.MICROPHONE -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             TaskType.MEDIA_PROCESSING -> ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING
+            TaskType.LONG_RUNNING -> ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         }
     }
 }

@@ -111,11 +111,24 @@ internal class PluginStore(
                 val id = dir.name.removePrefix(".").substringBeforeLast('.')
                 val dest = File(parent, id)
                 val restore = dir.name.endsWith(".old") && PluginContract.ID_PATTERN.matches(id) && !dest.exists()
-                if (!restore || !dir.renameTo(dest)) dir.deleteRecursively()
+                if (!restore || !dir.renameTo(dest)) {
+                    if (dir.name.endsWith(".old")) keepLocalFiles(dir, dest)
+                    dir.deleteRecursively()
+                }
             }
         }
         PluginLayout.restoreDir(context).deleteRecursively()
         context.cacheDir.listFiles { f -> f.name.startsWith("import") && f.name.endsWith(".apk") }.orEmpty().forEach { it.delete() }
+    }
+
+    /** Moves files no backup contains (for example a virtual machine's disk) from replaced data to its replacement. */
+    internal fun keepLocalFiles(old: File, dest: File) {
+        val kept = File(old, PluginContract.NO_BACKUP_DIR)
+        val target = File(dest, PluginContract.NO_BACKUP_DIR)
+        if (!kept.isDirectory || target.exists()) return
+        dest.mkdirs()
+        check(kept.renameTo(target)) { "Can't keep the plugin's local files" }
+        dest.fsync()
     }
 
     /** Returns whether it succeeded and a user-facing message. */

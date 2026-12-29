@@ -3,6 +3,7 @@ package com.zpyin.tools.host
 import android.Manifest
 import android.app.Application
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Looper
 import com.zpyin.tools.sdk.TaskType
 import kotlinx.coroutines.CompletableDeferred
@@ -81,6 +82,16 @@ class PluginTaskServiceTest {
         service.startCommand(0, 1)
         settle { PluginTaskService.running("demo") == null }
         assertTrue(shadowOf(service.get()).isStoppedBySelf)
+    }
+
+    @Test
+    fun longRunningTaskHasNoTimeLimitOnItsWakeLock() {
+        PluginTaskService.start(app, PluginTask("vm", TaskType.LONG_RUNNING, "Ubuntu") { awaitCancellation() })
+        service.startCommand(0, 1)
+        settle { PluginTaskService.running("vm")?.isActive == true }
+        assertEquals(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE, service.get().foregroundServiceType)
+        PluginTaskService.running("vm")!!.cancel()
+        settle { PluginTaskService.running("vm") == null }
     }
 
     @Test

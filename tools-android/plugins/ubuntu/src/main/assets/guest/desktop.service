@@ -1,0 +1,11 @@
+[Unit]
+Description=Tools app desktop
+
+[Service]
+User=@USER@
+PAMName=login
+WorkingDirectory=~
+EnvironmentFile=/run/tools-vm-desktop.env
+ExecStart=/usr/local/lib/tools-vm/desktop.sh
+Restart=no
+TimeoutStopSec=10
