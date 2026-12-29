@@ -134,4 +134,12 @@ class ImagesTest {
         assertEquals(listOf("--", "-c", "exec(open('/dev/vdb','rb').read(65536))"), words.takeLast(3))
         assertTrue(File("src/main/assets/guest/stage.py").length() <= STAGE_BYTES)
     }
+
+    @Test fun bootMessagesLoseTheirColors() {
+        assertEquals("[  OK  ] Started a.service - A.", plainText("[\u001b[0;32m  OK  \u001b[0m] Started \u001b[0;1;39ma.service\u001b[0m - A.\r"))
+        assertEquals("Welcome", plainText("\u001bP+q6E616D65\u001b\\\u001b[6n\u001b[!p\u001b]104\u001b\\\u001b[?7hWelcome\u001b]3008;start=1\u0007"))
+    }
+
+    /** With it, Ubuntu's memory and disk get damaged on GenieZone (Galaxy Tab S11). */
+    @Test fun balloonStaysOff() = assertTrue("initcall_blacklist=virtio_balloon_driver_init" in Machine.KERNEL_PARAMS.split(' '))
 }

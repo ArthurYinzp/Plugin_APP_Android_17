@@ -129,3 +129,8 @@ internal fun Channel.receiveFile(name: String, out: OutputStream) {
         left -= n
     }
 }
+
+private val ESCAPES = Regex("\\x1b(?:\\[[0-?]*[ -/]*[@-~]|[\\]PX^_][^\\x07\\x1b]*(?:\\x07|\\x1b\\\\)?|[ -/]*[0-~])|[\\x00-\\x08\\x0a-\\x1f\\x7f]")
+
+/** A line of the boot messages without colors and other terminal commands. */
+internal fun plainText(line: String): String = ESCAPES.replace(line, "")

@@ -275,7 +275,7 @@ internal object Machine {
                 ),
             ) { stopped.complete(it) }
             vm = started
-            drain("console", started.console) { addLog(it) }
+            drain("console", started.console) { line -> plainText(line).let { if (it.isNotBlank()) addLog(it) } }
             drain("log", started.log) {}
 
             val guest = awaitAgent(stopped)
@@ -413,9 +413,14 @@ internal object Machine {
     /**
      * stage.py runs first and hands over to systemd. Everything after "--" goes to Python, so what Android adds
      * at the end is harmless. The text must not contain spaces or quotes beyond these.
+     *
+     * The balloon driver must stay off. It hands free memory back to Android, but on MediaTek's GenieZone
+     * hypervisor (Galaxy Tab S11, Android 17) Ubuntu then reads wrong data from that memory: files and the file
+     * system's checksums break within seconds. Avf.kt also asks Android not to offer the balloon.
      */
     internal const val KERNEL_PARAMS =
         "root=/dev/vda rw rootwait console=ttyS0 loglevel=5 panic=-1 systemd.show_status=1 " +
+            "initcall_blacklist=virtio_balloon_driver_init " +
             "init=/usr/bin/python3 -- -c exec(open('/dev/vdb','rb').read($STAGE_BYTES))"
 
     private const val START_TIMEOUT_MS = 240_000L

@@ -115,7 +115,7 @@ internal object Avf {
             call(image, "addDisk", callStatic(disk, if (writable) "RWDisk" else "RODisk", file.path))
         }
         call(image, "useNetwork", true)
-        call(image, "useAutoMemoryBalloon", true)
+        call(image, "useAutoMemoryBalloon", false) // corrupts memory on some devices, see KERNEL_PARAMS
         // Never shown. Without a GPU backend Android runs "crosvm_minimal", which may be built without networking.
         runCatching {
             val gpu = create("VirtualMachineCustomImageConfig\$GpuConfig\$Builder")
