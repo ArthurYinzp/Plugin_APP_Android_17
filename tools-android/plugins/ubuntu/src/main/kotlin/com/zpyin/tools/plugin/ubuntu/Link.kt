@@ -22,7 +22,10 @@ internal const val AGENT_PORT = 5000L
 
 /** One connection to guest/agent.py. Blocking; closing it from another thread ends a pending read. */
 internal class Channel(private val fd: ParcelFileDescriptor) : Closeable {
-    val input: InputStream = FileInputStream(fd.fileDescriptor)
+    // BufferedInputStream asks how much is waiting, and some kernels (Galaxy Tab S11) refuse that for vsock.
+    val input: InputStream = object : FileInputStream(fd.fileDescriptor) {
+        override fun available(): Int = 0
+    }
     val output: OutputStream = FileOutputStream(fd.fileDescriptor)
     private var closed = false
 
