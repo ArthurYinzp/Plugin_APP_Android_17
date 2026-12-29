@@ -276,7 +276,7 @@ fun HistoryPanel(state: CalcState, onRecall: (HistoryItem) -> Unit, modifier: Mo
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (item.kind.isNotEmpty()) {
-                                Text(if (item.kind == "V") s.modeShort(Mode.VECTOR) else s.modeShort(Mode.MATRIX), style = Type.small, color = Palette.accentLight,
+                                Text(item.radix?.label ?: if (item.kind == "V") s.modeShort(Mode.VECTOR) else s.modeShort(Mode.MATRIX), style = Type.small, color = Palette.accentLight,
                                     modifier = Modifier.clip(RoundedCornerShape(50)).background(Palette.accentSoft).padding(horizontal = 8.dp, vertical = 2.dp))
                             }
                             Box(Modifier.horizontalScroll(rememberScrollState())) { MathView(row, 0, 15.sp, Palette.dim) }

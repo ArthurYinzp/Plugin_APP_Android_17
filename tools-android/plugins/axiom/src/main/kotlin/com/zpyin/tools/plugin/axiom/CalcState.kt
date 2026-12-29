@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.SnapshotStateList
 import com.zpyin.tools.plugin.axiom.edit.Cursor
 import com.zpyin.tools.plugin.axiom.edit.DisplayMode
 import com.zpyin.tools.plugin.axiom.edit.Editor
@@ -58,6 +59,8 @@ import kotlin.math.abs
 sealed interface Action {
     data class Ins(val code: String) : Action
     data class Tpl(val kind: Kind) : Action
+    /** A × only where the next digit would otherwise join the number before it (the 10ˣ key). */
+    data object Times : Action
     data class Var(val name: String) : Action
     data class SetRadix(val radix: Radix?) : Action
     data class Eng(val step: Int) : Action
@@ -92,8 +95,13 @@ data class Settings(
 /** A result line: optional label ("x₁ =") and the exact and decimal forms. */
 class Line(val label: String?, val exact: Row, val decimal: Row)
 
-/** A history line; [kind] is "" for the calculator, "M" / "V" for matrix / vector expressions. */
-class HistoryItem(val input: String, val result: String, val kind: String = "", val id: Long = nextHistoryId.incrementAndGet())
+/** A history line; [kind] is "" for the calculator, "M" / "V" for matrix / vector expressions, a [Radix] name for Base-N. */
+class HistoryItem(val input: String, val result: String, val kind: String = "", val id: Long = nextHistoryId.incrementAndGet()) {
+    val radix: Radix? get() = Radix.entries.firstOrNull { it.name == kind }
+}
+
+/** An undo step: the expression, its cursor, and the radix it was typed in. */
+private data class Snapshot(val expr: String, val cursor: String, val radix: Radix?)
 
 private val nextHistoryId = AtomicLong(0L)
 
@@ -138,8 +146,23 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
     val env = Env()
     internal var fresh = false
     private var lastValues: List<Num> = emptyList()
-    private val undoStack = ArrayDeque<Pair<String, String>>()
-    private val redoStack = ArrayDeque<Pair<String, String>>()
+    /** What the shown result depended on, and whether SOLVE produced it: "=" computes again once that changed. */
+    private var resultContext: List<Any?>? = null
+    private var solved = false
+    private var evalJob: Job? = null
+
+    private fun context(): List<Any?> = listOf(settings.angle, settings.complex) +
+        editor.codes().filter { it in Editor.VARIABLE_CODES }.sorted().map { env.vars[it] }
+
+    /** The coefficients last typed for an n×n system, so a typo does not cost the whole table. */
+    private val systemCells = HashMap<Int, SnapshotStateList<String>>()
+    fun systemCells(n: Int): SnapshotStateList<String> =
+        systemCells.getOrPut(n) { mutableStateListOf(*Array(n * (n + 1)) { "" }) }
+
+    /** The value STO and M+ use: the first of several results, r or x of Pol / Rec. */
+    private fun lastValue(): Num = (lastValues.firstOrNull() ?: env["Ans"]).let { if (it is Pair2) it.a else it }
+    private val undoStack = ArrayDeque<Snapshot>()
+    private val redoStack = ArrayDeque<Snapshot>()
     private var batchingSeq = false
 
     val options get() = FormatOptions(settings.mode, settings.polar, settings.angle, eng)
@@ -227,10 +250,12 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
         val v = store.read("vars")
         // The expression being typed when the plugin was closed, with its cursor.
         store.read("draft")?.let { d ->
-            val enc = d.substringBefore('\n')
+            val l = d.lines()
+            val enc = l[0]
             if (enc.isNotEmpty() && editor.isEmpty) {
+                radix = Radix.entries.firstOrNull { it.name == l.getOrNull(2) }
                 editor.load(Editor.decode(enc))
-                editor.restoreCursor(d.substringAfter('\n', ""))
+                editor.restoreCursor(l.getOrElse(1) { "" })
                 version++
             }
         }
@@ -264,13 +289,34 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
         version++
         error = null
         note = null
+        // The old result does not belong to the changed expression; the live preview takes its place.
+        if (!fresh) lines = emptyList()
         saveDraft()
         schedulePreview()
     }
 
+    private fun snapshot() = Snapshot(Editor.encode(editor.root), editor.cursorPath(), radix)
+
+    private fun restore(s: Snapshot) {
+        switchRadix(s.radix)
+        editor.load(Editor.decode(s.expr))
+        editor.restoreCursor(s.cursor)
+        fresh = false
+        syncUndoFlags()
+        edited()
+    }
+
+    /** Another base: results shown so far no longer belong to the expression. */
+    private fun switchRadix(r: Radix?) {
+        if (r == radix) return
+        radix = r
+        lines = emptyList()
+        resultView = ResultView.EXACT
+    }
+
     private fun recordUndo() {
         if (batchingSeq) return
-        val snap = Editor.encode(editor.root) to editor.cursorPath()
+        val snap = snapshot()
         if (undoStack.lastOrNull() == snap) return
         undoStack.addLast(snap)
         while (undoStack.size > MAX_UNDO) undoStack.removeFirst()
@@ -285,24 +331,14 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
 
     fun undo() {
         if (busy || undoStack.isEmpty()) return
-        redoStack.addLast(Editor.encode(editor.root) to editor.cursorPath())
-        val (enc, path) = undoStack.removeLast()
-        editor.load(Editor.decode(enc))
-        editor.restoreCursor(path)
-        fresh = false
-        syncUndoFlags()
-        edited()
+        redoStack.addLast(snapshot())
+        restore(undoStack.removeLast())
     }
 
     fun redo() {
         if (busy || redoStack.isEmpty()) return
-        undoStack.addLast(Editor.encode(editor.root) to editor.cursorPath())
-        val (enc, path) = redoStack.removeLast()
-        editor.load(Editor.decode(enc))
-        editor.restoreCursor(path)
-        fresh = false
-        syncUndoFlags()
-        edited()
+        undoStack.addLast(snapshot())
+        restore(redoStack.removeLast())
     }
 
     private var draftJob: Job? = null
@@ -355,16 +391,19 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
         draftJob = scope.launch {
             delay(400)
             draftDirty = false
-            save("draft", Editor.encode(editor.root) + "\n" + editor.cursorPath())
+            writeDraft()
         }
     }
+
+    private fun writeDraft() =
+        save("draft", Editor.encode(editor.root) + "\n" + editor.cursorPath() + "\n" + (radix?.name ?: ""))
 
     /** Immediately persists any unsaved draft edit (called on pause / close). */
     fun flushDraft() {
         if (!draftDirty) return
         draftDirty = false
         draftJob?.cancel()
-        save("draft", Editor.encode(editor.root) + "\n" + editor.cursorPath())
+        writeDraft()
     }
 
     fun tap(c: Cursor) {
@@ -374,7 +413,9 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
     }
 
     fun recall(item: HistoryItem) {
+        if (item.input.isEmpty()) return // a linear system has no expression to reopen
         recordUndo()
+        switchRadix(item.radix)
         editor.load(Editor.decode(item.input))
         fresh = false
         edited()
@@ -384,7 +425,11 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
     fun insertNumber(s: String) {
         recordUndo()
         startNewIfFresh()
+        if (editor.afterDigit()) editor.insert("×")
+        val negative = s.startsWith("-") && !editor.isEmpty
+        if (negative) editor.insert("(")
         editor.insertRow(Field.rowOf(s))
+        if (negative) editor.insert(")")
         edited()
     }
 
@@ -403,7 +448,10 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
     }
 
     override fun act(a: Action) {
-        if (busy) return
+        if (busy) {
+            if (a == Action.Clear) evalJob?.cancel() // AC stops a calculation that takes too long
+            return
+        }
         if (storing && a !is Action.Var) storing = false
         when (a) {
             is Action.Seq -> {
@@ -422,6 +470,11 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
                 recordUndo()
                 if (a.code in CONTINUES) continueWithOp(a.code) else startNewIfFresh()
                 editor.insert(a.code)
+            }
+            Action.Times -> {
+                if (fresh || !editor.afterDigit()) return
+                recordUndo()
+                editor.insert("×")
             }
             is Action.Tpl -> {
                 recordUndo()
@@ -443,11 +496,8 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
             is Action.Var -> {
                 if (storing) {
                     storing = false
-                    val v = lastValues.firstOrNull() ?: env["Ans"]
-                    env.vars[a.name] = v
-                    varsVersion++
-                    note = "→ ${a.name}"
-                    saveVars()
+                    // An expression not computed yet is computed first: 5 STO A stores 5, not the last answer.
+                    if (!editor.isEmpty && !fresh) evaluate(solve = false) { store(a.name) } else store(a.name)
                     return
                 }
                 recordUndo()
@@ -464,14 +514,17 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
             }
             is Action.Eng -> {
                 if (lines.isEmpty()) return
-                eng = (eng ?: 0) + a.step
+                // ENG first only switches to engineering notation, ←ENG also moves the point at once.
+                eng = (eng?.plus(a.step) ?: maxOf(0, a.step)).coerceIn(-5, 5)
                 resultView = ResultView.DECIMAL
                 refreshLines()
                 return
             }
             Action.Equals -> {
                 val hasRandom = editor.serialize().first.let { "Rand" in it || "RanInt" in it }
-                if (fresh && radix == null && lines.isNotEmpty() && error == null && !hasRandom) {
+                val current = resultContext.let { it == null || it == if (solved) listOf(settings.angle, settings.complex) else context() }
+                if (fresh && solved && !current) return evaluate(solve = true)
+                if (fresh && radix == null && lines.isNotEmpty() && error == null && !hasRandom && current) {
                     resultView = if (resultView == ResultView.DECIMAL) ResultView.EXACT else ResultView.DECIMAL
                     return
                 }
@@ -519,8 +572,8 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
             Action.MPlus, Action.MMinus -> {
                 val add = a == Action.MPlus
                 if (!editor.isEmpty && !fresh) {
-                    evaluate(solve = false) { v -> addToM(v, add) }
-                } else addToM(lastValues.firstOrNull() ?: env["Ans"], add)
+                    evaluate(solve = false) { addToM(lastValue(), add) }
+                } else addToM(lastValue(), add)
                 return
             }
             Action.TogglePolar -> {
@@ -540,6 +593,13 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
             }
         }
         edited()
+    }
+
+    private fun store(name: String) {
+        env.vars[name] = lastValue()
+        varsVersion++
+        note = "→ $name"
+        saveVars()
     }
 
     private fun addToM(v: Num, add: Boolean) {
@@ -615,7 +675,7 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
         return rootBp < nextBp
     }
 
-    private fun evaluate(solve: Boolean, then: ((Num) -> Unit)? = null) {
+    private fun evaluate(solve: Boolean, then: (() -> Unit)? = null) {
         if (editor.isEmpty) return
         previewJob?.cancel()
         preview = null
@@ -624,8 +684,9 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
         val r = radix
         val snapOptions = options
         val baseEnv = env.snapshot()
+        val usedContext = if (solve) listOf(settings.angle, settings.complex) else context()
         busy = true
-        scope.launch {
+        evalJob = scope.launch {
             val outcome = try {
                 withContext(Dispatchers.Default) {
                     val evalEnv = baseEnv.snapshot(cancelled = { !isActive })
@@ -682,8 +743,10 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
             }
             outcome.onSuccess { (ls, payload) ->
                 val (values, evalEnv) = payload
-                env.vars["PreAns"] = env["Ans"]
+                resultContext = usedContext
+                solved = solve
                 val first = values.firstOrNull()
+                if (first != null && first !is Pair2) env.vars["PreAns"] = env["Ans"]
                 if (first is Pair2) {
                     // Propagate Pol/Rec side effects on x and y back to the main environment.
                     evalEnv.vars["x"]?.let { env.vars["x"] = it }
@@ -699,11 +762,12 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
                 lines = ls
                 preview = null
                 note = null
+                error = null
                 fresh = true
                 val resultText = ls.joinToString("   ") { (it.label?.let { l -> "$l " } ?: "") + Format.text(it.exact) }
-                addHistory(HistoryItem(input, resultText))
+                addHistory(HistoryItem(input, resultText, r?.name ?: ""))
                 saveVars()
-                first?.let { then?.invoke(it) }
+                if (first != null) then?.invoke()
             }.onFailure { e ->
                 error = e.message
                 if (e is SyntaxError && pos.isNotEmpty()) editor.cursor = pos[e.pos.coerceIn(0, pos.size - 1)]
@@ -721,13 +785,13 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
         preview = null
         val baseEnv = env.snapshot()
         busy = true
-        scope.launch {
+        evalJob = scope.launch {
             val result = try {
                 withContext(Dispatchers.Default) {
                     val evalEnv = baseEnv.snapshot(cancelled = { !isActive })
                     try {
                         val ev = Evaluator(evalEnv)
-                        val nums = cells.map { row -> row.map { ev.eval(Parser(it.ifBlank { "0" }).parse()) } }
+                        val nums = cells.map { row -> row.map { ev.eval(Parser(typed(it)).parse()) } }
                         Result.success(Solver(ev).linear(nums.map { it.dropLast(1) }, nums.map { it.last() }))
                     } catch (e: CancellationException) {
                         throw e
@@ -739,8 +803,16 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
                 busy = false
             }
             result.onSuccess { vs ->
+                if (!editor.isEmpty) recordUndo()
+                editor.clear() // whatever was typed before has nothing to do with these results
+                saveDraft()
+                switchRadix(null)
+                eng = null
+                resultContext = null
+                solved = false
                 lines = vs.mapIndexed { i, v -> line(v, "${"xyzt"[i]} =") }
                 lastValues = vs
+                env.vars["PreAns"] = env["Ans"]
                 env.vars["Ans"] = vs.first()
                 varsVersion++
                 resultView = ResultView.EXACT
@@ -749,6 +821,7 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
                 addHistory(HistoryItem(Editor.encode(Row()), lines.joinToString("   ") { "${it.label} ${Format.text(it.exact)}" }))
                 saveVars()
             }.onFailure { e ->
+                lines = emptyList()
                 error = when (e) {
                     is SolveError, is MathError -> e.message
                     is SyntaxError -> "Syntax ERROR"
@@ -757,6 +830,13 @@ class CalcState(private val store: FileStore, private val scope: CoroutineScope)
             }
             version++
         }
+    }
+
+    /** A coefficient from the system keyboard: 1.5e-3 means × 10⁻³ there, a comma may be the decimal point. */
+    private fun typed(s: String): String {
+        val t = s.trim().ifEmpty { return "0" }
+        val dots = if (Regex("[-−+]?[0-9]*,[0-9]+").matches(t)) t.replace(',', '.') else t
+        return Regex("(?<=[0-9.])[eE](?=[-−+]?[0-9])").replace(dots, "ᴇ")
     }
 
     private fun refreshLines() {

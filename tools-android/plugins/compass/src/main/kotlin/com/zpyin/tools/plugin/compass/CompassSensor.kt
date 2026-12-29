@@ -13,6 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.zpyin.tools.sdk.PluginHost
 import kotlin.math.abs
+import kotlin.math.atan2
 
 /**
  * Heading and tilt from the best available sensor: rotation vector (fused, tilt-compensated), then the
@@ -45,7 +46,7 @@ internal class CompassSensor(private val host: PluginHost, private val view: Vie
 
     private val rotation = FloatArray(9)
     private val remapped = FloatArray(9)
-    private val orientation = FloatArray(3)
+    private var upright = false
     private val gravity = FloatArray(3)
     private val field = FloatArray(3)
     private var hasGravity = false
@@ -95,8 +96,8 @@ internal class CompassSensor(private val host: PluginHost, private val view: Vie
             Surface.ROTATION_270 -> SensorManager.remapCoordinateSystem(rotation, SensorManager.AXIS_MINUS_Y, SensorManager.AXIS_X, remapped)
             else -> rotation.copyInto(remapped)
         }
-        SensorManager.getOrientation(remapped, orientation)
-        val deg = (Math.toDegrees(orientation[0].toDouble()).toFloat() + 360f) % 360f
+        upright = isUpright(remapped, upright)
+        val deg = headingOf(remapped, upright)
         if (heading < 0f || abs(((deg - heading + 540f) % 360f) - 180f) >= MIN_HEADING_STEP) heading = deg
         // Row 3 of the matrix is world "up" in screen axes: positive x = right edge raised, positive y = top raised.
         if (abs(remapped[6] - tiltX) >= MIN_TILT_STEP) tiltX = remapped[6]
@@ -117,4 +118,20 @@ internal class CompassSensor(private val host: PluginHost, private val view: Vie
         const val MIN_HEADING_STEP = 0.2f // degrees
         const val MIN_TILT_STEP = 0.003f // about 0.2 degrees
     }
+}
+
+/** Whether the screen stands nearly upright (over about 60°), with some hysteresis so it doesn't flicker at the limit. */
+internal fun isUpright(r: FloatArray, was: Boolean): Boolean = abs(r[7]) > if (was) 0.82f else 0.87f
+
+/**
+ * Degrees clockwise from magnetic north, 0..360, from a rotation matrix in screen axes. Normally the direction
+ * of the screen's top edge. That edge points at the sky when the device is held [upright] and backwards just
+ * past it, so there it is the direction the user looks through the screen instead (the other way when upside
+ * down). Both agree in between.
+ */
+internal fun headingOf(r: FloatArray, upright: Boolean): Float {
+    val sign = if (r[7] > 0) -1f else 1f
+    val east = if (upright) sign * r[2] else r[1]
+    val north = if (upright) sign * r[5] else r[4]
+    return (Math.toDegrees(atan2(east, north).toDouble()).toFloat() + 360f) % 360f
 }

@@ -37,7 +37,7 @@ object BaseN {
     /** An integer value reduced to 32 bits (so FFFFFFFF in HEX is −1). */
     private fun wrap(v: Num): Int {
         val q = (v as? Q)?.v ?: throw MathError()
-        if (!q.isInteger) throw MathError()
+        if (!q.isInteger || q.num < MIN || q.num > MASK) throw MathError() // more than 32 bits
         return q.num.and(MASK).toLong().toInt()
     }
 
@@ -49,5 +49,6 @@ object BaseN {
             .joinToString(" ").reversed()
     }
 
+    private val MIN = BigInteger.valueOf(Int.MIN_VALUE.toLong())
     private val MASK = BigInteger.ONE.shiftLeft(32) - BigInteger.ONE
 }

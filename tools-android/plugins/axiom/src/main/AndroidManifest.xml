@@ -8,6 +8,6 @@
         <meta-data android:name="com.zpyin.tools.plugin.ID" android:value="${pluginId}" />
         <meta-data android:name="com.zpyin.tools.plugin.ENTRY" android:value=".AxiomPlugin" />
         <meta-data android:name="com.zpyin.tools.plugin.DESCRIPTION" android:resource="@string/plugin_desc" />
-        <meta-data android:name="com.zpyin.tools.plugin.VERSION" android:value="1.1.0" />
+        <meta-data android:name="com.zpyin.tools.plugin.VERSION" android:value="1.2.0" />
     </application>
 </manifest>

@@ -132,6 +132,11 @@ class TableState(private val store: FileStore, private val scope: CoroutineScope
         }
     }
 
+    /** The angle unit or a variable changed: a table already on screen follows. */
+    fun refresh() {
+        if (outcome != null || error != null) compute()
+    }
+
     suspend fun load() {
         val text = store.read("table") ?: return
         val p = text.split('\n')

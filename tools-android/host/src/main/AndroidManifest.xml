@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Importing and running ordinary plugins needs no permission. These exist for plugins (which can only use
          what the host declares): nothing is requested or started until the user uses such a plugin. -->
@@ -31,6 +32,18 @@
         <!-- Shared library fingerprint, compared with the one in each plugin (see PluginContract.META_LIBS). -->
         <meta-data android:name="com.zpyin.tools.plugin.LIBS" android:value="${sharedLibs}" />
 
+        <!-- Android 17 always has current emoji; without this the app loads a second emoji font after every start. -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:ignore="MissingClass"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.emoji2.text.EmojiCompatInitializer"
+                tools:node="remove" />
+        </provider>
+
         <activity
             android:name=".host.MainActivity"
             android:exported="true"
@@ -44,7 +57,7 @@
         <!-- Plugins run in their own process: created when opened, gone after close. -->
         <activity
             android:name=".host.PluginActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|layoutDirection|locale|colorMode|touchscreen|grammaticalGender|mcc|mnc"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density|uiMode|fontScale|fontWeightAdjustment|assetsPaths|layoutDirection|locale|colorMode|touchscreen|grammaticalGender|mcc|mnc"
             android:exported="false"
             android:process=":plugin" />
 

@@ -102,7 +102,7 @@ fun HostScreen(
                 actions = {
                     BackupMenu(
                         enabled = state.loaded && !state.busy,
-                        canBackup = state.plugins.isNotEmpty(),
+                        canBackup = state.plugins.any { it.compatibility != Compatibility.DAMAGED },
                         onBackup = onBackup,
                         onRestore = { confirmRestore = true },
                     )
@@ -246,6 +246,7 @@ private fun PluginCard(p: PluginInfo, modifier: Modifier, onOpen: () -> Unit, on
                         Compatibility.API ->
                             stringResource(R.string.needs_update, p.api, PluginContract.MIN_SUPPORTED_API, PluginContract.API_VERSION)
                         Compatibility.LIBRARIES -> stringResource(R.string.needs_rebuild)
+                        Compatibility.DAMAGED -> stringResource(R.string.damaged)
                     },
                     style = type.bodyMedium,
                     color = if (p.compatible) colors.onSurfaceVariant else colors.error,
@@ -289,10 +290,10 @@ private fun PluginIcon(p: PluginInfo) {
     val shape = RoundedCornerShape(14.dp)
     val icon = p.icon
     if (icon != null) {
-        Image(icon, contentDescription = null, modifier = Modifier.size(52.dp).clip(shape))
+        Image(icon, contentDescription = null, modifier = Modifier.size(ICON_DP.dp).clip(shape))
     } else {
         Box(
-            Modifier.size(52.dp).background(Brush.linearGradient(listOf(colors.primary, colors.secondary)), shape),
+            Modifier.size(ICON_DP.dp).background(Brush.linearGradient(listOf(colors.primary, colors.secondary)), shape),
             Alignment.Center,
         ) {
             Text(p.label.take(1).uppercase(), style = MaterialTheme.typography.titleLarge, color = Color.White)

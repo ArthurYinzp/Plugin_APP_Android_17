@@ -30,6 +30,11 @@
     <string name="ok">OK</string>
     <string name="import_libs_mismatch">Built with different library versions than this version of Tools. Rebuild the plugin and import it again.</string>
     <string name="needs_rebuild">Needs rebuild · made for different library versions</string>
+    <string name="import_no_abi">This plugin has no native code for this device’s processor</string>
+    <string name="damaged">Damaged · import it again or remove it</string>
+    <string name="remove_failed">Couldn’t delete all files of %1$s</string>
+    <string name="backup_partial">%1$s. Skipped, damaged: %2$s</string>
+    <string name="restore_incomplete">The backup file is incomplete. Nothing was changed.</string>
     <string name="backup">Back up plugins and data</string>
     <string name="restore">Restore from backup</string>
     <string name="restore_title">Restore from backup?</string>

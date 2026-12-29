@@ -44,8 +44,8 @@ internal object PluginLayout {
     fun pluginDir(context: Context, id: String): File = File(pluginsDir(context), id)
     fun dataRoot(context: Context): File = File(context.filesDir, "plugin-data")
     fun dataDir(context: Context, id: String): File = File(dataRoot(context), id)
-    /** Staging area of a restore; in the cache, but on the same volume, so results move out by rename. */
-    fun restoreDir(context: Context): File = File(context.cacheDir, "restore")
+    /** Staging area of a restore: not in the cache, which the system may clear at any time. */
+    fun restoreDir(context: Context): File = File(context.filesDir, "restore")
 
     /** Fingerprint of the shared libraries inside this host. */
     fun hostLibs(context: Context): String = context.packageManager.getApplicationInfo(

@@ -105,7 +105,7 @@ object Format {
     fun root(root: Root, o: FormatOptions, decimal: Boolean, ensureDecimalPoint: Boolean = false): Row {
         val re = root.re
         val im = root.im
-        if (decimal || re == null || im == null) return row(root.value, o, decimal, ensureDecimalPoint)
+        if (decimal || o.polar || re == null || im == null) return row(root.value, o, decimal, ensureDecimalPoint)
         val r = Row()
         if (re.toDouble() != 0.0) build(r, re, o, false, false)
         val neg = im.toDouble() < 0
@@ -228,13 +228,13 @@ object Format {
             decimal(r, re, o, ensureDecimalPoint)
             add(r, if (im < 0) "−" else "+")
         } else if (im < 0) add(r, "−")
-        if (abs(im) != 1.0) decimal(r, abs(im), o, ensureDecimalPoint)
+        if (decimalParts(abs(im), o) != ("1" to null)) decimal(r, abs(im), o, ensureDecimalPoint)
         add(r, "i")
     }
 
     private fun decimal(r: Row, d: Double, o: FormatOptions, ensureDecimalPoint: Boolean = false) {
         val (rawMant, exp) = decimalParts(d, o)
-        val mant = if (ensureDecimalPoint && '.' !in rawMant) "$rawMant.0" else rawMant
+        val mant = if (ensureDecimalPoint && o.mode is DisplayMode.Norm && o.eng == null && '.' !in rawMant) "$rawMant.0" else rawMant
         add(r, mant.replace("-", "−"))
         if (exp != null) {
             add(r, "×10")

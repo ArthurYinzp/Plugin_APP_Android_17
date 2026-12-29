@@ -35,7 +35,7 @@ object Units {
         Category("Mass", listOf(
             u("kg", "kilogram", 1.0), u("g", "gram", 1e-3), u("mg", "milligram", 1e-6), u("t", "tonne", 1e3),
             u("lb", "pound", 0.45359237), u("oz", "ounce", 0.028349523125), u("st", "stone", 6.35029318), u("ct", "carat", 2e-4),
-            u("sh tn", "short ton", 907.18474), u("long tn", "long ton", 1016.0469088), u("u", "atomic mass unit", 1.66053906660e-27),
+            u("sh tn", "short ton", 907.18474), u("long tn", "long ton", 1016.0469088), u("u", "atomic mass unit", 1.66053906892e-27),
         )),
         Category("Time", listOf(
             u("s", "second", 1.0), u("ms", "millisecond", 1e-3), u("µs", "microsecond", 1e-6), u("ns", "nanosecond", 1e-9),
@@ -76,12 +76,20 @@ object Units {
         )),
     )
 
-    fun convert(v: Double, from: Unit, to: Unit) = to.fromSi(from.toSi(v))
+    fun convert(v: Double, from: Unit, to: Unit) = show(from.toSi(v), to)
+
+    /** [si] in unit [to]; the 273.15 taken off again leaves noise where the answer is 0 (32 °F in °C). */
+    fun show(si: Double, to: Unit): Double {
+        val v = to.fromSi(si)
+        return if (to in temperatures && kotlin.math.abs(v) < 1e-11) 0.0 else v
+    }
+
+    private val temperatures by lazy { categories.first { it.name == "Temperature" }.units.toSet() }
 }
 
 class Constant(val symbol: String, val name: String, val value: Double, val unit: String, val group: String, val exact: Boolean = false)
 
-/** CODATA 2018 recommended values (exact ones are exact by the 2019 SI definition). */
+/** CODATA 2022 recommended values (exact ones are exact by the 2019 SI definition). */
 object Constants {
     private const val U = "Universal"
     private const val EM = "Electromagnetic"
@@ -93,52 +101,52 @@ object Constants {
 
     val all: List<Constant> = listOf(
         Constant("c", "speed of light in vacuum", 299792458.0, "m s⁻¹", U, exact = true),
-        Constant("μ₀", "magnetic constant", 1.25663706212e-6, "N A⁻²", U),
-        Constant("ε₀", "electric constant", 8.8541878128e-12, "F m⁻¹", U),
-        Constant("Z₀", "impedance of vacuum", 376.730313668, "Ω", U),
+        Constant("μ₀", "magnetic constant", 1.25663706127e-6, "N A⁻²", U),
+        Constant("ε₀", "electric constant", 8.8541878188e-12, "F m⁻¹", U),
+        Constant("Z₀", "impedance of vacuum", 376.730313412, "Ω", U),
         Constant("G", "Newtonian constant of gravitation", 6.67430e-11, "m³ kg⁻¹ s⁻²", U),
         Constant("h", "Planck constant", 6.62607015e-34, "J s", U, exact = true),
-        Constant("ħ", "reduced Planck constant", 1.054571817e-34, "J s", U),
+        Constant("ħ", "reduced Planck constant", 1.054571817646156e-34, "J s", U),
         Constant("m_P", "Planck mass", 2.176434e-8, "kg", U),
         Constant("l_P", "Planck length", 1.616255e-35, "m", U),
         Constant("t_P", "Planck time", 5.391247e-44, "s", U),
         Constant("e", "elementary charge", 1.602176634e-19, "C", EM, exact = true),
-        Constant("Φ₀", "magnetic flux quantum", 2.067833848e-15, "Wb", EM),
-        Constant("G₀", "conductance quantum", 7.748091729e-5, "S", EM),
-        Constant("K_J", "Josephson constant", 4.835978484e14, "Hz V⁻¹", EM),
-        Constant("R_K", "von Klitzing constant", 25812.80745, "Ω", EM),
-        Constant("μ_B", "Bohr magneton", 9.2740100783e-24, "J T⁻¹", EM),
-        Constant("μ_N", "nuclear magneton", 5.0507837461e-27, "J T⁻¹", EM),
-        Constant("α", "fine-structure constant", 7.2973525693e-3, "", AN),
-        Constant("R∞", "Rydberg constant", 10973731.568160, "m⁻¹", AN),
-        Constant("a₀", "Bohr radius", 5.29177210903e-11, "m", AN),
-        Constant("E_h", "Hartree energy", 4.3597447222071e-18, "J", AN),
-        Constant("m_e", "electron mass", 9.1093837015e-31, "kg", AN),
-        Constant("m_p", "proton mass", 1.67262192369e-27, "kg", AN),
-        Constant("m_n", "neutron mass", 1.67492749804e-27, "kg", AN),
+        Constant("Φ₀", "magnetic flux quantum", 2.067833848461929e-15, "Wb", EM),
+        Constant("G₀", "conductance quantum", 7.748091729863649e-5, "S", EM),
+        Constant("K_J", "Josephson constant", 4.835978484169836e14, "Hz V⁻¹", EM),
+        Constant("R_K", "von Klitzing constant", 25812.80745930451, "Ω", EM),
+        Constant("μ_B", "Bohr magneton", 9.2740100657e-24, "J T⁻¹", EM),
+        Constant("μ_N", "nuclear magneton", 5.0507837393e-27, "J T⁻¹", EM),
+        Constant("α", "fine-structure constant", 7.2973525643e-3, "", AN),
+        Constant("R∞", "Rydberg constant", 10973731.568157, "m⁻¹", AN),
+        Constant("a₀", "Bohr radius", 5.29177210544e-11, "m", AN),
+        Constant("E_h", "Hartree energy", 4.3597447222060e-18, "J", AN),
+        Constant("m_e", "electron mass", 9.1093837139e-31, "kg", AN),
+        Constant("m_p", "proton mass", 1.67262192595e-27, "kg", AN),
+        Constant("m_n", "neutron mass", 1.67492750056e-27, "kg", AN),
         Constant("m_μ", "muon mass", 1.883531627e-28, "kg", AN),
-        Constant("m_d", "deuteron mass", 3.3435837724e-27, "kg", AN),
-        Constant("m_α", "alpha particle mass", 6.6446573357e-27, "kg", AN),
-        Constant("m_p/m_e", "proton–electron mass ratio", 1836.15267343, "", AN),
-        Constant("r_e", "classical electron radius", 2.8179403262e-15, "m", AN),
-        Constant("λ_C", "Compton wavelength", 2.42631023867e-12, "m", AN),
-        Constant("σ_e", "Thomson cross section", 6.6524587321e-29, "m²", AN),
-        Constant("μ_e", "electron magnetic moment", -9.2847647043e-24, "J T⁻¹", AN),
-        Constant("μ_p", "proton magnetic moment", 1.41060679736e-26, "J T⁻¹", AN),
-        Constant("g_e", "electron g-factor", -2.00231930436256, "", AN),
+        Constant("m_d", "deuteron mass", 3.3435837768e-27, "kg", AN),
+        Constant("m_α", "alpha particle mass", 6.6446573450e-27, "kg", AN),
+        Constant("m_p/m_e", "proton–electron mass ratio", 1836.152673426, "", AN),
+        Constant("r_e", "classical electron radius", 2.8179403205e-15, "m", AN),
+        Constant("λ_C", "Compton wavelength", 2.42631023538e-12, "m", AN),
+        Constant("σ_e", "Thomson cross section", 6.6524587051e-29, "m²", AN),
+        Constant("μ_e", "electron magnetic moment", -9.2847646917e-24, "J T⁻¹", AN),
+        Constant("μ_p", "proton magnetic moment", 1.41060679545e-26, "J T⁻¹", AN),
+        Constant("g_e", "electron g-factor", -2.00231930436092, "", AN),
         Constant("N_A", "Avogadro constant", 6.02214076e23, "mol⁻¹", PC, exact = true),
         Constant("k", "Boltzmann constant", 1.380649e-23, "J K⁻¹", PC, exact = true),
-        Constant("R", "molar gas constant", 8.314462618, "J mol⁻¹ K⁻¹", PC),
-        Constant("F", "Faraday constant", 96485.33212, "C mol⁻¹", PC),
-        Constant("σ", "Stefan–Boltzmann constant", 5.670374419e-8, "W m⁻² K⁻⁴", PC),
-        Constant("u", "atomic mass constant", 1.66053906660e-27, "kg", PC),
-        Constant("M_u", "molar mass constant", 0.99999999965e-3, "kg mol⁻¹", PC),
+        Constant("R", "molar gas constant", 8.31446261815324, "J mol⁻¹ K⁻¹", PC),
+        Constant("F", "Faraday constant", 96485.33212331001, "C mol⁻¹", PC),
+        Constant("σ", "Stefan–Boltzmann constant", 5.670374419184431e-8, "W m⁻² K⁻⁴", PC),
+        Constant("u", "atomic mass constant", 1.66053906892e-27, "kg", PC),
+        Constant("M_u", "molar mass constant", 1.00000000105e-3, "kg mol⁻¹", PC),
         Constant("eV", "electronvolt", 1.602176634e-19, "J", PC, exact = true),
-        Constant("V_m", "molar volume of ideal gas (0 °C, 101.325 kPa)", 22.41396954e-3, "m³ mol⁻¹", PC),
-        Constant("n₀", "Loschmidt constant (0 °C, 101.325 kPa)", 2.686780111e25, "m⁻³", PC),
-        Constant("b", "Wien wavelength displacement constant", 2.897771955e-3, "m K", PC),
-        Constant("c₁", "first radiation constant", 3.741771852e-16, "W m²", PC),
-        Constant("c₂", "second radiation constant", 1.438776877e-2, "m K", PC),
+        Constant("V_m", "molar volume of ideal gas (0 °C, 101.325 kPa)", 2.2413969545014137e-2, "m³ mol⁻¹", PC),
+        Constant("n₀", "Loschmidt constant (0 °C, 101.325 kPa)", 2.686780111798444e25, "m⁻³", PC),
+        Constant("b", "Wien wavelength displacement constant", 2.897771955185173e-3, "m K", PC),
+        Constant("c₁", "first radiation constant", 3.741771852192757e-16, "W m²", PC),
+        Constant("c₂", "second radiation constant", 1.438776877503934e-2, "m K", PC),
         Constant("g_n", "standard acceleration of gravity", 9.80665, "m s⁻²", AD, exact = true),
         Constant("atm", "standard atmosphere", 101325.0, "Pa", AD, exact = true),
     )

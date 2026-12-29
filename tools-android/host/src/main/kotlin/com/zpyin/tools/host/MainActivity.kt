@@ -51,8 +51,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Ignores a second tap while the first plugin screen is still starting. */
+    /**
+     * Ignores a second tap while the first plugin screen is still starting, and any tap during an import,
+     * backup or restore: a plugin must not write while its files are being copied or replaced.
+     */
     private fun open(p: PluginInfo) {
+        if (vm.state.value.busy) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastOpen < 600) return
         lastOpen = now

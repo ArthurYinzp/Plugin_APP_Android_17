@@ -43,8 +43,8 @@ class HostViewModel(app: Application) : AndroidViewModel(app) {
     fun import(uri: Uri) = work(busy = true) { say(store.import(uri).second) }
 
     fun remove(p: PluginInfo) = work(busy = true) {
-        store.remove(p.id)
-        say(text(R.string.uninstalled, p.label))
+        val gone = store.remove(p.id)
+        say(text(if (gone) R.string.uninstalled else R.string.remove_failed, p.label))
     }
 
     /** Writes all plugins and their data to [uri]. */

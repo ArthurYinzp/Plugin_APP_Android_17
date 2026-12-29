@@ -30,13 +30,49 @@ object Special {
         return 0.5 * ln(2 * PI) + (z + 0.5) * ln(t) - t + ln(a)
     }
 
-    /** ln C(n, k). */
-    fun lnChoose(n: Double, k: Double) = lnGamma(n + 1) - lnGamma(k + 1) - lnGamma(n - k + 1)
+    // Loader's saddle-point form of the binomial and Poisson terms: differences of large lnΓ values would lose
+    // up to half of the digits for big n.
+
+    /** lnΓ(n + 1) minus Stirling's formula. */
+    internal fun stirlingError(n: Double): Double {
+        if (n <= 15) return lnGamma(n + 1) - (n + 0.5) * ln(n) + n - 0.5 * ln(2 * PI)
+        val nn = n * n
+        return (1.0 / 12 - (1.0 / 360 - (1.0 / 1260 - (1.0 / 1680 - 1.0 / 1188 / nn) / nn) / nn) / nn) / n
+    }
+
+    /** x·ln(x/m) + m − x. */
+    internal fun deviance(x: Double, m: Double): Double {
+        if (abs(x - m) >= 0.1 * (x + m)) return x * ln(x / m) + m - x
+        val v = (x - m) / (x + m)
+        var s = (x - m) * v
+        var e = 2 * x * v
+        for (j in 1..1000) {
+            e *= v * v
+            val t = s + e / (2 * j + 1)
+            if (t == s) break
+            s = t
+        }
+        return s
+    }
+
+    /** C(n, x) pˣ qⁿ⁻ˣ for real x and n, with q = 1 − p. */
+    internal fun binomialTerm(x: Double, n: Double, p: Double, q: Double): Double = when {
+        x == 0.0 -> exp(n * if (p < 0.5) kotlin.math.ln1p(-p) else ln(q))
+        x == n -> exp(n * if (q < 0.5) kotlin.math.ln1p(-q) else ln(p))
+        else -> exp(stirlingError(n) - stirlingError(x) - stirlingError(n - x) - deviance(x, n * p) - deviance(n - x, n * q)) *
+            sqrt(n / (2 * PI * x * (n - x)))
+    }
+
+    /** λˣ e^−λ / Γ(x + 1) for real x. */
+    internal fun poissonTerm(x: Double, lambda: Double): Double =
+        if (x == 0.0) exp(-lambda) else exp(-stirlingError(x) - deviance(x, lambda)) / sqrt(2 * PI * x)
 
     /** Regularised lower incomplete gamma P(a, x). */
     fun gammaP(a: Double, x: Double): Double {
         if (x < 0 || a <= 0) throw MathError()
         if (x == 0.0) return 0.0
+        if (x == Double.POSITIVE_INFINITY) return 1.0
+        if (a > LARGE_A) return gammaLarge(a, x, upper = false)
         return if (x < a + 1) gammaSeries(a, x) else 1 - gammaFraction(a, x)
     }
 
@@ -44,8 +80,23 @@ object Special {
     fun gammaQ(a: Double, x: Double): Double {
         if (x < 0 || a <= 0) throw MathError()
         if (x == 0.0) return 1.0
+        if (x == Double.POSITIVE_INFINITY) return 0.0
+        if (a > LARGE_A) return gammaLarge(a, x, upper = true)
         return if (x < a + 1) 1 - gammaSeries(a, x) else gammaFraction(a, x)
     }
+
+    /** Temme's uniform expansion (leading term): for a > [LARGE_A] accurate to about 1e-9 and independent of a's size. */
+    private fun gammaLarge(a: Double, x: Double, upper: Boolean): Double {
+        val mu = (x - a) / a
+        val eta = if (abs(mu) < 1e-3) mu * (1 - mu / 3 + 7 * mu * mu / 36 - 73 * mu * mu * mu / 540)
+        else kotlin.math.sign(mu) * sqrt(2 * (mu - kotlin.math.ln1p(mu)))
+        val c0 = if (abs(eta) < 1e-3) -1.0 / 3 + eta / 12 - 2 * eta * eta / 135 else 1 / mu - 1 / eta
+        val rest = exp(-a * eta * eta / 2) / sqrt(2 * PI * a) * c0
+        val z = eta * sqrt(a / 2)
+        return (if (upper) 0.5 * erfc(z) + rest else 0.5 * erfc(-z) - rest).coerceIn(0.0, 1.0)
+    }
+
+    private const val LARGE_A = 1e6
 
     private fun gammaSeries(a: Double, x: Double): Double {
         var sum = 1 / a
@@ -55,9 +106,9 @@ object Special {
             ap += 1
             del *= x / ap
             sum += del
-            if (abs(del) < abs(sum) * 1e-16) return sum * exp(-x + a * ln(x) - lnGamma(a))
+            if (abs(del) < abs(sum) * 1e-16) return sum * poissonTerm(a, x) * a
         }
-        return sum * exp(-x + a * ln(x) - lnGamma(a))
+        return sum * poissonTerm(a, x) * a
     }
 
     private fun gammaFraction(a: Double, x: Double): Double {
@@ -76,18 +127,19 @@ object Special {
             d = 1 / d
             val del = d * c
             h *= del
-            if (abs(del - 1) < 1e-16) break
+            if (abs(del - 1) < 3e-16) break
         }
-        return exp(-x + a * ln(x) - lnGamma(a)) * h
+        return poissonTerm(a, x) * a * h
     }
 
-    /** Regularised incomplete beta I_x(a, b). */
-    fun betaI(a: Double, b: Double, x: Double): Double {
+    /** Regularised incomplete beta I_x(a, b); [y] = 1 − x, given separately when it is known more precisely. */
+    fun betaI(a: Double, b: Double, x: Double, y: Double = 1 - x): Double {
         if (a <= 0 || b <= 0 || x < 0 || x > 1) throw MathError()
         if (x == 0.0 || x == 1.0) return x
-        val front = exp(lnGamma(a + b) - lnGamma(a) - lnGamma(b) + a * ln(x) + b * ln(1 - x))
+        if (y <= 0.0) return 1.0
+        val front = binomialTerm(a, a + b, x, y) * a * (b / (a + b))
         return if (x < (a + 1) / (a + b + 2)) front * betaFraction(a, b, x) / a
-        else 1 - front * betaFraction(b, a, 1 - x) / b
+        else 1 - front * betaFraction(b, a, y) / b
     }
 
     private fun betaFraction(a: Double, b: Double, x: Double): Double {
@@ -100,8 +152,9 @@ object Special {
         if (abs(d) < tiny) d = tiny
         d = 1 / d
         var h = d
-        for (m in 1..10_000) {
-            val m2 = 2 * m
+        // About √max(a, b) steps are needed.
+        for (m in 1..10_000 + (10 * sqrt(max(a, b))).coerceAtMost(1e7).toInt()) {
+            val m2 = 2.0 * m
             var aa = m * (b - m) * x / ((qam + m2) * (a + m2))
             d = 1 + aa * d
             if (abs(d) < tiny) d = tiny
@@ -117,7 +170,7 @@ object Special {
             d = 1 / d
             val del = d * c
             h *= del
-            if (abs(del - 1) < 1e-16) break
+            if (abs(del - 1) < 3e-16) break
         }
         return h
     }
@@ -171,12 +224,21 @@ object Distributions {
     fun normalInv(area: Double, sigma: Double = 1.0, mu: Double = 0.0, tail: Tail = Tail.LEFT): Double {
         checkSigma(sigma)
         if (!(area > 0 && area < 1)) throw MathError()
-        val p = when (tail) {
-            Tail.LEFT -> area
-            Tail.RIGHT -> 1 - area
-            Tail.CENTER -> 0.5 + area / 2
+        // Through the small tail: 1 − area would round tiny areas away.
+        return when (tail) {
+            Tail.LEFT -> mu + sigma * probit(area)
+            Tail.RIGHT -> mu - sigma * probit(area)
+            Tail.CENTER -> mu - sigma * probit((1 - area) / 2)
         }
-        return mu + sigma * probit(p)
+    }
+
+    /**
+     * P(lower ≤ X ≤ upper) from P(X ≤ x) and P(X > x), taking the difference on the side where the numbers
+     * are small: a p-value such as P(X ≥ 100) must not disappear in 1 − 1.
+     */
+    private fun between(lower: Double, upper: Double, cdf: (Double) -> Double, sf: (Double) -> Double): Double {
+        val below = cdf(lower)
+        return (if (below > 0.5) sf(lower) - sf(upper) else cdf(upper) - below).coerceIn(0.0, 1.0)
     }
 
     /** Standard normal quantile: Acklam's rational approximation polished by two Halley steps. */
@@ -221,7 +283,7 @@ object Distributions {
         if (x != floor(x) || x < 0 || x > n) return 0.0
         if (p == 0.0) return if (x == 0.0) 1.0 else 0.0
         if (p == 1.0) return if (x == n) 1.0 else 0.0
-        return exp(Special.lnChoose(n, x) + x * ln(p) + (n - x) * ln(1 - p))
+        return Special.binomialTerm(x, n, p, 1 - p)
     }
 
     /** P(X ≤ x). */
@@ -232,12 +294,22 @@ object Distributions {
         if (k >= n) return 1.0
         if (p == 0.0) return 1.0
         if (p == 1.0) return 0.0
-        return Special.betaI(n - k, k + 1, 1 - p)
+        return Special.betaI(n - k, k + 1, 1 - p, p)
     }
 
     /** P(lower ≤ X ≤ upper). */
     fun binomialCd(lower: Double, upper: Double, n: Double, p: Double): Double =
-        (binomialCdf(upper, n, p) - binomialCdf(kotlin.math.ceil(lower) - 1, n, p)).coerceIn(0.0, 1.0)
+        if (lower > upper) 0.0
+        else between(kotlin.math.ceil(lower) - 1, upper, { binomialCdf(it, n, p) }, { binomialSf(it, n, p) })
+
+    /** P(X > x). */
+    private fun binomialSf(x: Double, n: Double, p: Double): Double {
+        val k = floor(x)
+        if (k < 0) return 1.0
+        if (k >= n || p == 0.0) return 0.0
+        if (p == 1.0) return 1.0
+        return Special.betaI(k + 1, n - k, p)
+    }
 
     /** Smallest x with P(X ≤ x) ≥ area (bisection over 0..n). */
     fun binomialInv(area: Double, n: Double, p: Double): Double {
@@ -251,18 +323,23 @@ object Distributions {
     fun poissonPd(x: Double, lambda: Double): Double {
         checkPos(lambda)
         if (x != floor(x) || x < 0) return 0.0
-        return exp(x * ln(lambda) - lambda - Special.lnGamma(x + 1))
+        return Special.poissonTerm(x, lambda)
     }
 
     fun poissonCdf(x: Double, lambda: Double): Double {
         checkPos(lambda)
         val k = floor(x)
         if (k < 0) return 0.0
+        if (k == Double.POSITIVE_INFINITY) return 1.0
         return Special.gammaQ(k + 1, lambda)
     }
 
     fun poissonCd(lower: Double, upper: Double, lambda: Double): Double =
-        (poissonCdf(upper, lambda) - poissonCdf(kotlin.math.ceil(lower) - 1, lambda)).coerceIn(0.0, 1.0)
+        if (lower > upper) 0.0
+        else between(kotlin.math.ceil(lower) - 1, upper, { poissonCdf(it, lambda) }, {
+            val k = floor(it)
+            if (k < 0) 1.0 else if (k == Double.POSITIVE_INFINITY) 0.0 else Special.gammaP(k + 1, lambda)
+        })
 
     fun poissonInv(area: Double, lambda: Double): Double {
         checkPos(lambda)
@@ -291,20 +368,35 @@ object Distributions {
 
     fun studentTPd(x: Double, df: Double): Double {
         checkPos(df)
-        return exp(Special.lnGamma((df + 1) / 2) - Special.lnGamma(df / 2) - 0.5 * ln(df * PI) - (df + 1) / 2 * ln(1 + x * x / df))
+        val t = Special.stirlingError((df + 1) / 2) - Special.stirlingError(df / 2) - Special.deviance(df / 2, (df + 1) / 2)
+        return exp(t - df / 2 * kotlin.math.ln1p(x * x / df)) / sqrt(2 * PI * (1 + x * x / df))
     }
 
     fun studentTCdf(x: Double, df: Double): Double {
         checkPos(df)
-        val ib = Special.betaI(df / 2, 0.5, df / (df + x * x))
+        if (x.isInfinite()) return if (x > 0) 1.0 else 0.0
+        val ib = Special.betaI(df / 2, 0.5, df / (df + x * x), x * x / (df + x * x))
         return if (x >= 0) 1 - ib / 2 else ib / 2
     }
+
+    /** P(lower ≤ X ≤ upper) for lower ≤ upper; the same for χ² and F below. */
+    fun studentTCd(lower: Double, upper: Double, df: Double): Double =
+        between(lower, upper, { studentTCdf(it, df) }, { studentTCdf(-it, df) })
+
+    fun chiSquareCd(lower: Double, upper: Double, df: Double): Double =
+        between(lower, upper, { chiSquareCdf(it, df) }, { if (it <= 0) 1.0 else Special.gammaQ(df / 2, it / 2) })
+
+    fun fCd(lower: Double, upper: Double, d1: Double, d2: Double): Double =
+        between(lower, upper, { fCdf(it, d1, d2) }, {
+            if (it <= 0) 1.0 else if (it == Double.POSITIVE_INFINITY) 0.0 else Special.betaI(d2 / 2, d1 / 2, d2 / (d1 * it + d2), d1 * it / (d1 * it + d2))
+        })
 
     fun chiSquarePd(x: Double, df: Double): Double {
         checkPos(df)
         if (x < 0) return 0.0
         if (x == 0.0) return if (df == 2.0) 0.5 else if (df < 2) Double.POSITIVE_INFINITY else 0.0
-        return exp((df / 2 - 1) * ln(x) - x / 2 - df / 2 * ln(2.0) - Special.lnGamma(df / 2))
+        if (x == Double.POSITIVE_INFINITY) return 0.0
+        return if (df >= 2) Special.poissonTerm(df / 2 - 1, x / 2) / 2 else Special.poissonTerm(df / 2, x / 2) * df / 2 / x
     }
 
     fun chiSquareCdf(x: Double, df: Double): Double {
@@ -314,13 +406,55 @@ object Distributions {
 
     fun fPd(x: Double, d1: Double, d2: Double): Double {
         checkPos(d1); checkPos(d2)
-        if (x <= 0) return 0.0
-        return exp(0.5 * (d1 * ln(d1 * x) + d2 * ln(d2) - (d1 + d2) * ln(d1 * x + d2)) - ln(x) -
-            (Special.lnGamma(d1 / 2) + Special.lnGamma(d2 / 2) - Special.lnGamma((d1 + d2) / 2)))
+        if (x < 0 || x == Double.POSITIVE_INFINITY) return 0.0
+        if (x == 0.0) return if (d1 == 2.0) 1.0 else if (d1 < 2) Double.POSITIVE_INFINITY else 0.0
+        val p = d1 * x / (d1 * x + d2)
+        val q = d2 / (d1 * x + d2)
+        return if (d1 >= 2) d1 * q / 2 * Special.binomialTerm((d1 - 2) / 2, (d1 + d2 - 2) / 2, p, q)
+        else d1 * d1 * q / (2 * p * (d1 + d2)) * Special.binomialTerm(d1 / 2, (d1 + d2) / 2, p, q)
     }
 
     fun fCdf(x: Double, d1: Double, d2: Double): Double {
         checkPos(d1); checkPos(d2)
-        return if (x <= 0) 0.0 else Special.betaI(d1 / 2, d2 / 2, d1 * x / (d1 * x + d2))
+        return if (x <= 0) 0.0 else if (x == Double.POSITIVE_INFINITY) 1.0 else Special.betaI(d1 / 2, d2 / 2, d1 * x / (d1 * x + d2), d2 / (d1 * x + d2))
+    }
+
+    /** The x > 0 where the rising [cdf] (or its complement [sf]) leaves [area] on the [tail] side; by bisection on ln x. */
+    private fun positiveInv(area: Double, tail: Tail, cdf: (Double) -> Double, sf: (Double) -> Double): Double {
+        if (!(area > 0 && area < 1) || tail == Tail.CENTER) throw MathError()
+        // Compare on the side with the small number, where the digits are.
+        val small = min(area, 1 - area)
+        val below = (tail == Tail.LEFT) == (area <= 0.5)
+        fun tooFar(x: Double) = if (below) cdf(x) >= small else sf(x) <= small
+        var lo = 1.0
+        var hi = 1.0
+        while (tooFar(lo)) { lo /= 4; if (lo < 1e-300) throw MathError() }
+        while (!tooFar(hi)) { hi *= 4; if (hi > 1e300) throw MathError() }
+        repeat(200) {
+            val mid = sqrt(lo) * sqrt(hi)
+            if (mid <= lo || mid >= hi) return mid
+            if (tooFar(mid)) hi = mid else lo = mid
+        }
+        return sqrt(lo) * sqrt(hi)
+    }
+
+    /** The t with the given area to its left, to its right, or between −t and t. */
+    fun studentTInv(area: Double, df: Double, tail: Tail = Tail.LEFT): Double {
+        checkPos(df)
+        if (!(area > 0 && area < 1)) throw MathError()
+        if (tail != Tail.CENTER && area == 0.5) return 0.0
+        val upper = if (tail == Tail.CENTER) (1 - area) / 2 else min(area, 1 - area)
+        val t = positiveInv(upper, Tail.RIGHT, { studentTCdf(it, df) }, { studentTCdf(-it, df) })
+        return if (tail == Tail.CENTER || (tail == Tail.LEFT) == (area > 0.5)) t else -t
+    }
+
+    fun chiSquareInv(area: Double, df: Double, tail: Tail = Tail.LEFT): Double {
+        checkPos(df)
+        return positiveInv(area, tail, { chiSquareCdf(it, df) }, { chiSquareCd(it, Double.POSITIVE_INFINITY, df) })
+    }
+
+    fun fInv(area: Double, d1: Double, d2: Double, tail: Tail = Tail.LEFT): Double {
+        checkPos(d1); checkPos(d2)
+        return positiveInv(area, tail, { fCdf(it, d1, d2) }, { fCd(it, Double.POSITIVE_INFINITY, d1, d2) })
     }
 }

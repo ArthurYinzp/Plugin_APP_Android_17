@@ -5,8 +5,6 @@ import java.math.MathContext
 import java.math.RoundingMode
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.acos
-import kotlin.math.acosh
 import kotlin.math.asin
 import kotlin.math.asinh
 import kotlin.math.atan
@@ -17,12 +15,15 @@ import kotlin.math.cos
 import kotlin.math.cosh
 import kotlin.math.floor
 import kotlin.math.hypot
+import kotlin.math.IEEErem
 import kotlin.math.ln
+import kotlin.math.ln1p
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.roundToLong
 import kotlin.math.sin
 import kotlin.math.sinh
+import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.math.tanh
 
@@ -60,7 +61,14 @@ class Evaluator(private val env: Env) {
     fun eval(ast: Ast): Num {
         ops.complex = env.complex
         if (ast is Eq) throw SyntaxError(ast.pos)
-        return ev(ast, null).also { if (!displayable(it)) throw MathError() }
+        return tidy(ev(ast, null)).also { if (!displayable(it)) throw MathError() }
+    }
+
+    /** e^(iπ) is −1: a part that is only rounding noise next to the other one is dropped. */
+    private fun tidy(n: Num): Num {
+        if (n !is Cplx) return n
+        val eps = 1e-15 * hypot(n.re, n.im)
+        return if (abs(n.im) <= eps) Real(n.re) else if (abs(n.re) <= eps) Cplx(0.0, n.im) else n
     }
 
     /** Overflow (10^400, 200!) must end as Math ERROR, not as an infinite value the display cannot show. */
@@ -140,23 +148,20 @@ class Evaluator(private val env: Env) {
                 ops.div(trig("cos", v), s)
             }
             "asin", "acos", "atan" -> invTrig(name, v!!)
-            "sinh" -> real(sinh(v!!.toDouble()))
-            "cosh" -> real(cosh(v!!.toDouble()))
-            "tanh" -> real(tanh(v!!.toDouble()))
+            "sinh" -> if (v is Cplx) ops.csinh(v) else real(sinh(v!!.toDouble()))
+            "cosh" -> if (v is Cplx) ops.ccosh(v) else real(cosh(v!!.toDouble()))
+            "tanh" -> if (v is Cplx) ops.div(ops.csinh(v), ops.ccosh(v)) else real(tanh(v!!.toDouble()))
             "asinh" -> real(asinh(v!!.toDouble()))
-            "acosh" -> v!!.toDouble().let { if (it < 1) throw MathError() else real(acosh(it)) }
+            "acosh" -> minusOne(v!!).let { t -> if (t < 0) throw MathError() else real(ln1p(t + sqrt(t * (t + 2)))) }
             "atanh" -> v!!.toDouble().let { if (abs(it) >= 1) throw MathError() else real(atanh(it)) }
             "log" -> log10(v!!)
             "log2" -> logb(Q(2), v!!)
             "ln" -> ln(v!!)
             "logb" -> logb(args[0], args[1])
             "dms" -> {
-                val deg = args[0].toDouble()
-                val min = args[1].toDouble()
-                val sec = args.getOrNull(2)?.toDouble() ?: 0.0
-                if (!deg.isFinite() || !min.isFinite() || !sec.isFinite()) throw MathError()
-                val sign = if (deg < 0.0) -1.0 else 1.0
-                real(sign * (abs(deg) + min / 60.0 + sec / 3600.0))
+                val sign = if (args[0].toDouble() < 0.0) Q(-1) else ONE
+                val rest = ops.add(ops.div(args[1], Q(60)), ops.div(args.getOrNull(2) ?: ZERO, Q(3600)))
+                ops.mul(sign, ops.add(abs(args[0]), rest))
             }
             "exp" -> if (v is Q && v.v.isZero) ONE else if (v is Cplx) ops.cexp(v) else real(Math.exp(v!!.toDouble()))
             "tenpow" -> ops.pow(Q(10), v!!)
@@ -253,14 +258,54 @@ class Evaluator(private val env: Env) {
                 else -> ops.div(ops.csin(z), ops.ccos(z))
             }
         }
-        val r = toRad(v.toDouble())
+        val (s, c) = sinCos(v)
         return when (name) {
-            "sin" -> real(sin(r))
-            "cos" -> real(cos(r))
-            else -> {
-                if (abs(cos(r)) < 1e-15) throw MathError()
-                real(tan(r))
+            "sin" -> real(s)
+            "cos" -> real(c)
+            // In radians a decimal π/2 is never exact, so its cosine is only noise.
+            else -> if (c == 0.0 || env.angle == Angle.RAD && abs(c) < 1e-15) throw MathError() else real(s / c)
+        }
+    }
+
+    /** sin and cos, with whole quarter turns taken off before anything is rounded: sin 123456789.5° keeps every digit. */
+    private fun sinCos(v: Num): Pair<Double, Double> {
+        val turn = piFraction(v)
+        val r: Double
+        val k: Int
+        when {
+            turn != null -> {
+                val quarters = turn * Rational.of(2)
+                val n = (quarters + Rational.of(1, 2)).floor()
+                r = (quarters - Rational.of(n)).toDouble() * (PI / 2)
+                k = n.mod(BigInteger.valueOf(4)).toInt()
             }
+            env.angle != Angle.RAD -> {
+                val quarter = env.angle.perPi.toDouble() / 2
+                val d = v.toDouble().IEEErem(4 * quarter)
+                val rest = d.IEEErem(quarter)
+                r = rest / quarter * (PI / 2)
+                k = Math.rint((d - rest) / quarter).toInt()
+            }
+            v is Q && abs(v.toDouble()) in 10.0..1e30 -> {
+                val mc = MathContext(90)
+                val half = BIG_PI.divide(java.math.BigDecimal(2), mc)
+                val x = v.v.toBigDecimal(mc)
+                val n = x.divide(half, mc).setScale(0, RoundingMode.HALF_EVEN)
+                r = x.subtract(n.multiply(half)).toDouble()
+                k = n.toBigInteger().mod(BigInteger.valueOf(4)).toInt()
+            }
+            else -> {
+                r = v.toDouble()
+                k = 0
+            }
+        }
+        val s = sin(r)
+        val c = cos(r)
+        return when (k and 3) {
+            0 -> s to c
+            1 -> c to -s
+            2 -> -s to -c
+            else -> -c to s
         }
     }
 
@@ -277,12 +322,17 @@ class Evaluator(private val env: Env) {
         val d = v.toDouble()
         return when (name) {
             "asin" -> if (abs(d) > 1) throw MathError() else fromRad(asin(d))
-            "acos" -> if (abs(d) > 1) throw MathError() else fromRad(acos(d))
+            "acos" -> if (abs(d) > 1) throw MathError() else fromRad(2 * atan2(sqrt(-minusOne(v)), sqrt(1 + d)))
             else -> fromRad(atan(d))
         }
     }
 
     // ---------------------------------------------------------------- logs and misc
+
+    /** v − 1, exact for fractions, so values close to 1 keep their digits. */
+    private fun minusOne(v: Num): Double = if (v is Q) (v.v - Rational.ONE).toDouble() else v.toDouble() - 1
+
+    private fun lnOf(v: Num): Double = if (v is Q && abs(v.toDouble() - 1) < 0.5) ln1p(minusOne(v)) else ln(v.toDouble())
 
     private fun log10(v: Num): Num {
         if (v is Q && v.v.signum > 0) {
@@ -295,7 +345,7 @@ class Evaluator(private val env: Env) {
         }
         val d = v.toDouble()
         if (d <= 0) throw MathError()
-        return real(log10(d))
+        return real(if (abs(d - 1) < 0.1) lnOf(v) / ln(10.0) else log10(d))
     }
 
     private fun ln(v: Num): Num {
@@ -304,7 +354,7 @@ class Evaluator(private val env: Env) {
         if (v is Cplx || (env.complex && v.toDouble() < 0)) return ops.cln(v.toComplex())
         val d = v.toDouble()
         if (d <= 0) throw MathError()
-        return real(ln(d))
+        return real(lnOf(v))
     }
 
     private fun logb(b: Num, a: Num): Num {
@@ -315,10 +365,13 @@ class Evaluator(private val env: Env) {
                 if (b.v.bits.toLong() * abs(guess) <= 20_000 && b.v.pow(guess.toInt()) == a.v) return Q(guess)
             }
         }
+        if (a is Cplx || b is Cplx || env.complex && (a.toDouble() < 0 || b.toDouble() < 0)) {
+            return ops.div(ops.cln(a.toComplex()), ops.cln(b.toComplex()))
+        }
         val bd = b.toDouble()
         val ad = a.toDouble()
         if (bd <= 0 || bd == 1.0 || ad <= 0) throw MathError()
-        return real(ln(ad) / ln(bd))
+        return real(lnOf(a) / lnOf(b))
     }
 
     /** k with [q] = [base]^k (k may be negative), or null. */
@@ -354,14 +407,17 @@ class Evaluator(private val env: Env) {
         if (v is Q) return exact(Rational.of(f(v.v)))
         val d = v.toDouble()
         if (abs(d) > 1e15) return real(d)
-        return exact(Rational.of(f(Rational.fromDouble(d))))
+        return exact(Rational.of(f(Rational.fromDouble(whole(d) ?: d))))
     }
+
+    /** The integer [d] stands for when only rounding noise separates them: ln(e³) is 2.9999999999999996. */
+    private fun whole(d: Double): Double? = Math.rint(d).takeIf { abs(d - it) <= 1e-14 * max(1.0, abs(d)) }
 
     private fun round(v: Num, digits: Num?): Num {
         val n = digits?.let {
             val d = int(it)
             when {
-                d.signum() < 0 -> 0
+                d < BigInteger.valueOf(-300) -> -300
                 d > BigInteger.valueOf(15) -> 15
                 else -> d.toInt()
             }
@@ -384,8 +440,8 @@ class Evaluator(private val env: Env) {
 
     private fun int(v: Num): BigInteger {
         if (v is Q && v.v.isInteger) return v.v.num
-        val d = v.toDouble()
-        if (d != Math.rint(d) || abs(d) > 1e15) throw MathError()
+        val d = whole(v.toDouble()) ?: throw MathError()
+        if (abs(d) > 1e15) throw MathError()
         return BigInteger.valueOf(d.toLong())
     }
 
@@ -402,7 +458,10 @@ class Evaluator(private val env: Env) {
         val r = int(rv)
         if (r.signum() < 0 || n < r || r > BigInteger.valueOf(100_000)) throw MathError()
         var p = BigInteger.ONE
-        for (k in 0 until r.toInt()) p *= n - BigInteger.valueOf(k.toLong())
+        for (k in 0 until r.toInt()) {
+            p *= n - BigInteger.valueOf(k.toLong())
+            if (p.bitLength() > MAX_COUNT_BITS) throw MathError()
+        }
         return exact(Rational.of(p))
     }
 
@@ -415,6 +474,7 @@ class Evaluator(private val env: Env) {
         var c = BigInteger.ONE
         for (k in 0 until r.toInt()) {
             c = c * (n - BigInteger.valueOf(k.toLong())) / BigInteger.valueOf(k + 1L)
+            if (c.bitLength() > MAX_COUNT_BITS) throw MathError()
         }
         return exact(Rational.of(c))
     }
@@ -430,52 +490,152 @@ class Evaluator(private val env: Env) {
 
     // ---------------------------------------------------------------- calculus
 
-    /**
-     * d/dx at [at]: complex-step differentiation (exact to rounding) when the body is analytic, otherwise
-     * Ridders' extrapolated central differences.
-     */
+    /** d/dx at [at]: by the differentiation rules, exact to rounding; Ridders' differences where those do not apply. */
     private fun derivative(body: Ast, at: Double): Num {
-        if (analytic(body)) {
-            val saved = ops.complex
-            // Complex-step only applies when f is real-valued at [at]; verify domain in real mode first.
-            val realVal = try {
-                ops.complex = false
-                ev(body, Real(at)).toDouble()
-            } finally {
-                ops.complex = saved
+        if (!ev(body, Real(at)).toDouble().isFinite()) throw MathError()
+        val d = try {
+            slope(body, at)[1]
+        } catch (e: VerticalError) {
+            throw e
+        } catch (_: NotSmooth) {
+            Double.NaN
+        } catch (_: MathError) {
+            Double.NaN // a complex step on the way, for example
+        }
+        return real(if (d.isFinite()) d else ridders({ t -> ev(body, Real(t)).toDouble() }, at))
+    }
+
+    /** A vertical tangent: there is no derivative. */
+    private class VerticalError : MathError()
+    private class NotSmooth : RuntimeException()
+
+    private fun dependsOnX(a: Ast): Boolean = when (a) {
+        is Ref -> a.name == "x"
+        is Lit -> false
+        is Un -> dependsOnX(a.x)
+        is Post -> dependsOnX(a.x)
+        is Bin -> dependsOnX(a.a) || dependsOnX(a.b)
+        is Eq -> dependsOnX(a.l) || dependsOnX(a.r)
+        // The body of ∫, Σ, Π and d/dx has an x of its own.
+        is Call -> (if (a.name in CALCULUS) a.args.drop(1) else a.args).any(::dependsOnX)
+    }
+
+    /** The value of [a] at [x] and its derivative there (forward-mode differentiation). */
+    private fun slope(a: Ast, x: Double): DoubleArray {
+        if (!dependsOnX(a)) return doubleArrayOf(ev(a, Real(x)).toDouble(), 0.0)
+        val r = when (a) {
+            is Ref -> doubleArrayOf(x, 1.0)
+            is Un -> if (a.op == "-") slope(a.x, x).let { doubleArrayOf(-it[0], -it[1]) } else throw NotSmooth()
+            is Post -> {
+                val (v, d) = slope(a.x, x)
+                when (a.op) {
+                    "²" -> doubleArrayOf(v * v, 2 * v * d)
+                    "³" -> doubleArrayOf(v * v * v, 3 * v * v * d)
+                    "%" -> doubleArrayOf(v / 100, d / 100)
+                    "⁻¹" -> doubleArrayOf(1 / v, -d / v / v)
+                    else -> throw NotSmooth()
+                }
             }
-            if (!realVal.isFinite()) throw MathError()
-            val h = 1e-30 * max(1.0, abs(at))
-            try {
-                ops.complex = true
-                val v = ev(body, Cplx(at, h)).toComplex()
-                return real(v.im / h)
-            } catch (_: MathError) {
-                // fall through to finite differences
-            } finally {
-                ops.complex = saved
+            is Bin -> {
+                val l = slope(a.a, x)
+                val r = slope(a.b, x)
+                when (a.op) {
+                    "+" -> doubleArrayOf(l[0] + r[0], l[1] + r[1])
+                    "-" -> doubleArrayOf(l[0] - r[0], l[1] - r[1])
+                    "×" -> doubleArrayOf(l[0] * r[0], l[1] * r[0] + l[0] * r[1])
+                    "÷" -> quotient(l, r)
+                    "^" -> powerSlope(l, r, ev(a, Real(x)).toDouble())
+                    else -> throw NotSmooth()
+                }
+            }
+            is Call -> callSlope(a, x)
+            is Lit, is Eq -> throw NotSmooth()
+        }
+        if (r[1].isNaN()) throw NotSmooth()
+        if (r[1].isInfinite()) throw VerticalError()
+        return r
+    }
+
+    private fun quotient(l: DoubleArray, r: DoubleArray) = doubleArrayOf(l[0] / r[0], (l[1] - l[0] / r[0] * r[1]) / r[0])
+
+    /** u^p with value [v]. */
+    private fun powerSlope(u: DoubleArray, p: DoubleArray, v: Double): DoubleArray = doubleArrayOf(v, when {
+        p[1] == 0.0 && u[0] != 0.0 -> p[0] * v / u[0] * u[1]
+        p[1] == 0.0 -> if (p[0] == 1.0) u[1] else if (p[0] > 1 || p[0] == 0.0) 0.0 else if (u[1] == 0.0) throw NotSmooth() else throw VerticalError()
+        u[0] > 0 -> v * (p[1] * ln(u[0]) + p[0] * u[1] / u[0])
+        else -> throw NotSmooth()
+    })
+
+    private fun callSlope(c: Call, x: Double): DoubleArray {
+        val here = { ev(c, Real(x)).toDouble() }
+        when (c.name) {
+            "frac" -> return quotient(slope(c.args[0], x), slope(c.args[1], x))
+            "root" -> {
+                val n = slope(c.args[0], x)
+                return powerSlope(slope(c.args[1], x), doubleArrayOf(1 / n[0], -n[1] / n[0] / n[0]), here())
+            }
+            "logb" -> {
+                val (b, a) = c.args.map { slope(it, x).let { s -> doubleArrayOf(ln(s[0]), s[1] / s[0]) } }
+                return doubleArrayOf(here(), quotient(a, b)[1])
+            }
+            "integ" -> {
+                val (lo, hi) = c.args.drop(1).map { slope(it, x) }
+                fun rate(end: DoubleArray) = if (end[1] == 0.0) 0.0 else ev(c.args[0], Real(end[0])).toDouble() * end[1]
+                return doubleArrayOf(here(), rate(hi) - rate(lo))
             }
         }
-        val f = { t: Double -> ev(body, Real(t)).toDouble() }
-        return real(ridders(f, at))
+        if (c.args.size != 1) throw NotSmooth()
+        val (u, du) = slope(c.args[0], x)
+        val v = here()
+        val k = env.angle.toRad(1.0)
+        fun other(name: String) = trig(name, Real(u)).toDouble()
+        val d = when (c.name) {
+            "sin" -> k * other("cos")
+            "cos" -> -k * other("sin")
+            "tan" -> k * (1 + v * v)
+            "sec" -> k * v * v * other("sin")
+            "csc" -> -k * v * v * other("cos")
+            "cot" -> -k * (1 + v * v)
+            "asin" -> 1 / sqrt((1 - u) * (1 + u)) / k
+            "acos" -> -1 / sqrt((1 - u) * (1 + u)) / k
+            "atan" -> 1 / (1 + u * u) / k
+            "sinh" -> cosh(u)
+            "cosh" -> sinh(u)
+            "tanh" -> 1 / cosh(u) / cosh(u)
+            "asinh" -> 1 / hypot(1.0, u)
+            "acosh" -> 1 / sqrt((u - 1) * (u + 1))
+            "atanh" -> 1 / ((1 - u) * (1 + u))
+            "ln" -> 1 / u
+            "log" -> 1 / u / ln(10.0)
+            "log2" -> 1 / u / ln(2.0)
+            "exp" -> v
+            "tenpow" -> v * ln(10.0)
+            "sqrt" -> 0.5 / v
+            "cbrt" -> v / u / 3
+            "abs" -> if (u == 0.0) throw NotSmooth() else kotlin.math.sign(u)
+            else -> throw NotSmooth()
+        }
+        return doubleArrayOf(v, if (c.name == "cbrt" && u == 0.0 && du != 0.0) throw VerticalError() else d * du)
     }
 
-    private fun analytic(a: Ast): Boolean = when (a) {
-        is Lit -> a.v !is Cplx
-        is Ref -> a.name != "i" && (a.name == "x" || env[a.name] !is Cplx)
-        is Un -> a.op == "-" && analytic(a.x)
-        is Post -> a.op != "!" && a.op != "%" && analytic(a.x)
-        is Bin -> a.op in listOf("+", "-", "×", "÷", "^") && analytic(a.a) && analytic(a.b)
-        is Call -> a.name in listOf("sin", "cos", "tan", "exp", "ln", "log", "sqrt", "frac", "tenpow") &&
-            a.args.all(::analytic)
-        is Eq -> false
-    }
-
+    /** Ridders' method with a smaller first step where the function ends close to [x] (√ at 0.01). */
     private fun ridders(f: (Double) -> Double, x: Double): Double {
+        var h = 0.1 * max(1.0, abs(x))
+        repeat(8) {
+            try {
+                return ridders(f, x, h)
+            } catch (_: MathError) {
+                h /= 10
+            }
+        }
+        throw MathError()
+    }
+
+    private fun ridders(f: (Double) -> Double, x: Double, h: Double): Double {
         val con = 1.4
         val con2 = con * con
         val n = 10
-        var hh = 0.1 * max(1.0, abs(x))
+        var hh = h
         val t = Array(n) { DoubleArray(n) }
         t[0][0] = (f(x + hh) - f(x - hh)) / (2 * hh)
         var err = Double.MAX_VALUE
@@ -495,52 +655,82 @@ class Evaluator(private val env: Env) {
             }
             if (abs(t[i][i] - t[i - 1][i - 1]) >= 2 * err) break
         }
-        if (!ans.isFinite()) throw MathError()
+        // Differences that never settle: a jump, or no derivative at all.
+        if (!ans.isFinite() || err > 1e-3 * max(1.0, abs(ans))) throw MathError()
         return ans
     }
 
-    /** ∫ from [a] to [b]: adaptive Gauss–Kronrod (7/15 points). */
+    /**
+     * ∫ from [a] to [b]: globally adaptive Gauss–Kronrod (7/15 points). Each half of the range is measured from
+     * its own end by x = end ± w·s²(3 − s), which flattens end-point singularities such as 1/√x at 0.
+     * A range that never settles (∫ 1/x through 0) is a Math ERROR instead of a meaningless number.
+     */
     private fun integral(body: Ast, a: Double, b: Double): Num {
         if (a == b) return ZERO
-        val f = { t: Double -> ev(body, Real(t)).toDouble() }
-        val stack = ArrayDeque<DoubleArray>()
-        val first = gk15(f, a, b)
-        stack.addLast(doubleArrayOf(a, b, first[0], first[1]))
-        var total = 0.0
-        var intervals = 0
-        val tol = 1e-11 * max(1.0, abs(first[0]))
-        while (stack.isNotEmpty()) {
-            if ((intervals and 255) == 0 && env.cancelled()) throw java.util.concurrent.CancellationException()
-            val (lo, hi, value, err) = stack.removeLast()
-            if (err <= tol * (hi - lo) / (b - a) || abs(hi - lo) < 1e-12 * abs(b - a) || intervals > 4000) {
-                total += value
+        val w = (b - a) / 4
+        fun f(end: Double, dir: Double, s: Double): Double {
+            val x = end + dir * s * s * (3 - s)
+            val y = try {
+                ev(body, Real(x)).toDouble()
+            } catch (e: MathError) {
+                if (x == end) 0.0 else throw e
+            }
+            return if (y == 0.0) 0.0 else y * w * 3 * s * (2 - s)
+        }
+        val left = { s: Double -> f(a, w, s) }
+        val right = { s: Double -> f(b, -w, s) }
+        val open = java.util.PriorityQueue<Piece>(compareByDescending { it.err })
+        val done = ArrayList<Piece>()
+        for (g in listOf(left, right)) for (i in 0 until 4) open += gk15(g, i / 4.0, (i + 1) / 4.0)
+        var value = open.sumOf { it.value }
+        var size = open.sumOf { it.size }
+        var err = open.sumOf { it.err }
+        var splits = 0
+        while (open.isNotEmpty() && splits < 2000 && err > max(1e-12 * abs(value), 2e-14 * size)) {
+            if ((splits++ and 63) == 0 && env.cancelled()) throw java.util.concurrent.CancellationException()
+            val p = open.poll()!!
+            val mid = (p.lo + p.hi) / 2
+            if (p.hi - p.lo < 1e-60 || mid <= p.lo || mid >= p.hi) {
+                done += p
                 continue
             }
-            intervals++
-            val mid = (lo + hi) / 2
-            val l = gk15(f, lo, mid)
-            val r = gk15(f, mid, hi)
-            stack.addLast(doubleArrayOf(lo, mid, l[0], l[1]))
-            stack.addLast(doubleArrayOf(mid, hi, r[0], r[1]))
+            val l = gk15(p.f, p.lo, mid)
+            val r = gk15(p.f, mid, p.hi)
+            open += l
+            open += r
+            value += l.value + r.value - p.value
+            size += l.size + r.size - p.size
+            err += l.err + r.err - p.err
         }
-        return real(total)
+        val all = (open + done).sortedBy { abs(it.value) }
+        if (all.sumOf { it.err } > 1e-4 * all.sumOf { it.size }) throw MathError()
+        return real(all.sumOf { it.value })
     }
 
-    private fun gk15(f: (Double) -> Double, a: Double, b: Double): DoubleArray {
+    /** One interval: its integral, the integral of |f| and an error estimate. */
+    private class Piece(val f: (Double) -> Double, val lo: Double, val hi: Double, val value: Double, val size: Double, val err: Double)
+
+    private fun gk15(f: (Double) -> Double, a: Double, b: Double): Piece {
         val c = (a + b) / 2
         val h = (b - a) / 2
         val fc = f(c)
+        val lo = DoubleArray(7) { f(c - h * XGK[it]) }
+        val hi = DoubleArray(7) { f(c + h * XGK[it]) }
         var k = fc * WGK[7]
         var g = fc * WG[3]
+        var size = abs(fc) * WGK[7]
         for (j in 0 until 7) {
-            val dx = h * XGK[j]
-            val s = f(c - dx) + f(c + dx)
-            k += WGK[j] * s
-            if (j % 2 == 1) g += WG[j / 2] * s
+            k += WGK[j] * (lo[j] + hi[j])
+            size += WGK[j] * (abs(lo[j]) + abs(hi[j]))
+            if (j % 2 == 1) g += WG[j / 2] * (lo[j] + hi[j])
         }
-        val value = k * h
-        if (!value.isFinite()) throw MathError()
-        return doubleArrayOf(value, abs((k - g) * h))
+        if (!(k * h).isFinite()) throw MathError()
+        // QUADPACK's estimate: |K − G| is far too pessimistic for a smooth function.
+        var spread = WGK[7] * abs(fc - k / 2)
+        for (j in 0 until 7) spread += WGK[j] * (abs(lo[j] - k / 2) + abs(hi[j] - k / 2))
+        val diff = abs(k - g)
+        val err = if (spread == 0.0 || diff == 0.0) diff else spread * minOf(1.0, Math.pow(200 * diff / spread, 1.5))
+        return Piece(f, a, b, k * h, size * h, err * h)
     }
 
     /** Σ or Π of the body for integer x from [lo] to [hi], evaluated exactly where possible. */
@@ -561,6 +751,10 @@ class Evaluator(private val env: Env) {
     }
 
     private companion object {
+        /** Far beyond the largest double; stops a hopeless count early. */
+        const val MAX_COUNT_BITS = 8192
+        val CALCULUS = setOf("deriv", "integ", "sum", "prod")
+
         /** sin(kπ/12) for k = 0…12 where it is a single surd. */
         val HALF = Rational.of(1, 2)
         val SIN_VALUES: List<Num> = listOf(ZERO, Q(HALF), Surd(Rational.ZERO, HALF, BigInteger.TWO),

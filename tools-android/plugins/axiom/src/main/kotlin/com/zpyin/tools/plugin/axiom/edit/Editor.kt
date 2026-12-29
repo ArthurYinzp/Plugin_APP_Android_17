@@ -1,5 +1,7 @@
 package com.zpyin.tools.plugin.axiom.edit
 
+import com.zpyin.tools.plugin.axiom.engine.Parser
+
 /**
  * The natural-display expression: a row of symbols and 2D templates (fractions, roots, powers, ∫, Σ…),
  * each template holding rows of its own. The editor keeps a cursor in some row, edits around it and
@@ -178,12 +180,28 @@ class Editor {
         insertNode(s)
     }
 
+    /** Every symbol code in the expression, templates included. */
+    fun codes(): Set<String> {
+        val out = HashSet<String>()
+        fun visit(r: Row) {
+            for (n in r.items) if (n is Sym) out += n.code else if (n is Struct) n.slots.forEach(::visit)
+        }
+        visit(root)
+        return out
+    }
+
+    /** True when a digit typed now would join the number before the cursor. */
+    fun afterDigit(): Boolean {
+        val code = (cursor.row.items.getOrNull(cursor.index - 1) as? Sym)?.code ?: return false
+        return code.isNotEmpty() && code.all { it.isDigit() || it == '.' }
+    }
+
     private fun firstSlot(k: Kind) = when (k) {
         Kind.INTEG, Kind.SUM, Kind.PROD -> 2 // the body first; bounds are one step left
         else -> 0
     }
 
-    /** Index where the operand ending at [end] starts: digits, a variable, a template, or a (…) group. */
+    /** Index where the operand ending at [end] starts: a number, a variable, a template or a (…) group, with its postfixes. */
     private fun operandStart(row: Row, end: Int): Int {
         var i = end
         if (i == 0) return 0
@@ -194,9 +212,22 @@ class Editor {
             return i
         }
         last as Sym
+        fun digit(k: Int) = (row.items.getOrNull(k) as? Sym)?.code?.all { it.isDigit() || it == '.' } == true
         when {
+            last.code in Parser.POSTFIX -> operandStart(row, i - 1).let { if (it < i - 1) i = it }
             last.code.all { it.isDigit() || it == '.' } -> {
-                while (i > 0 && (row.items[i - 1] as? Sym)?.code?.all { it.isDigit() || it == '.' } == true) i--
+                while (digit(i - 1)) i--
+                // The digits may be an exponent: take the mantissa of 1.5ᴇ−3 too.
+                var e = i - 1
+                if ((row.items.getOrNull(e) as? Sym)?.code in setOf("−", "-", "+")) e--
+                if ((row.items.getOrNull(e) as? Sym)?.code == "ᴇ" && digit(e - 1)) {
+                    i = e
+                    while (digit(i - 1)) i--
+                }
+                // A cell reference (A1, $A$1) stays whole; in the calculator A1 is A × 1, so nothing changes there.
+                fun code(k: Int) = (row.items.getOrNull(k) as? Sym)?.code
+                val col = if (code(i - 1) == "$") i - 2 else i - 1
+                if (code(col) in setOf("A", "B", "C", "D", "E")) i = if (code(col - 1) == "$") col - 1 else col
             }
             last.code == ")" -> {
                 var depth = 0

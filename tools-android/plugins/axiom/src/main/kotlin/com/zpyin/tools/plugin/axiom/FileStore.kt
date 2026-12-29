@@ -1,6 +1,7 @@
 package com.zpyin.tools.plugin.axiom
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
@@ -27,20 +28,28 @@ class FileStore(private val dir: File, private val scope: CoroutineScope) {
         }
     }
 
+    /**
+     * Starts at once on the caller's thread, so writes queue in call order. The coroutine stays a child of
+     * [scope] and only its body is NonCancellable: the host waits for the scope before ending the process.
+     */
     fun write(name: String, text: String) {
-        scope.launch(Dispatchers.IO + NonCancellable) {
-            lock(name).withLock {
-                try {
-                    dir.mkdirs()
-                    val target = File(dir, name)
-                    val tmp = File(dir, ".$name.tmp")
-                    tmp.writeText(text)
-                    if (!tmp.renameTo(target)) {
-                        target.writeText(text)
-                        tmp.delete()
-                    }
-                } catch (_: IOException) { }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            withContext(NonCancellable) {
+                lock(name).withLock { withContext(Dispatchers.IO) { replace(name, text) } }
             }
         }
+    }
+
+    private fun replace(name: String, text: String) {
+        try {
+            dir.mkdirs()
+            val target = File(dir, name)
+            val tmp = File(dir, ".$name.tmp")
+            tmp.writeText(text)
+            if (!tmp.renameTo(target)) {
+                target.writeText(text)
+                tmp.delete()
+            }
+        } catch (_: IOException) { }
     }
 }

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- fx-991CW: a black calculator with a green display and a cross-shaped cursor key. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#2B2D30" android:pathData="M40,24h28a6,6 0,0 1,6 6v48a6,6 0,0 1,-6 6h-28a6,6 0,0 1,-6 -6v-48a6,6 0,0 1,6 -6z" />
+    <path android:fillColor="#C5D2BE" android:pathData="M39,30h30v14h-30z" />
+    <path android:fillColor="#F2F2F2" android:pathData="M51.5,48h5v4.5h4.5v5h-4.5v4.5h-5v-4.5h-4.5v-5h4.5z" />
+    <path android:fillColor="#D9A441" android:pathData="M42,68m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+    <path android:fillColor="#F2F2F2" android:pathData="M54,68m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0M66,68m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0M42,77m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0M54,77m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0M66,77m-3,0a3,3 0,1 1,6 0a3,3 0,1 1,-6 0" />
+</vector>

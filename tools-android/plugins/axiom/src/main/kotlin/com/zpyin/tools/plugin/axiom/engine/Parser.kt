@@ -84,6 +84,14 @@ class Parser(private val src: String, private val radix: Int = 10) {
                         left = Eq(left, expr(1), t.pos)
                         continue
                     }
+                    if (t.text == "^" && isOp(peek(), "(")) {
+                        // A raised exponent is complete: 2^(3)! is (2³)!, and 2^(3)^(2) is (2³)².
+                        next()
+                        val e = expr(0)
+                        closeParen()
+                        left = Bin("^", left, e, t.pos)
+                        continue
+                    }
                     val rbp = if (t.text == "^") bp - 1 else bp
                     left = Bin(norm(t.text), left, expr(rbp), t.pos)
                     continue
@@ -115,10 +123,17 @@ class Parser(private val src: String, private val radix: Int = 10) {
             }
             isOp(t, "-", "−") -> Un("-", expr(PREFIX), t.pos)
             isOp(t, "+") -> expr(PREFIX)
-            isOp(t, "√") -> Call("sqrt", listOf(expr(PREFIX)), t.pos)
-            isOp(t, "∛") -> Call("cbrt", listOf(expr(PREFIX)), t.pos)
+            isOp(t, "√") -> Call("sqrt", listOf(rootArg()), t.pos)
+            isOp(t, "∛") -> Call("cbrt", listOf(rootArg()), t.pos)
             else -> throw SyntaxError(t.pos)
         }
+    }
+
+    /** What a typed √ covers: just the group in √(12)%, otherwise everything that binds tighter than a sign (√2²). */
+    private fun rootArg(): Ast {
+        if (!isOp(peek(), "(")) return expr(PREFIX)
+        next()
+        return expr(0).also { closeParen() }
     }
 
     private fun call(t: Tok): Ast {
@@ -170,6 +185,12 @@ class Parser(private val src: String, private val radix: Int = 10) {
         else -> op
     }
 
+    /** A Base-N digit; hex digits are capitals, so "and" or "Ans" right after a number ends it. */
+    private fun isDigitAt(i: Int): Boolean {
+        val c = src[i]
+        return !c.isLowerCase() && Character.digit(c, radix) >= 0 && WORDS.none { it.length > 1 && src.startsWith(it, i) }
+    }
+
     private fun lex(): List<Tok> {
         val out = ArrayList<Tok>()
         var i = 0
@@ -179,8 +200,8 @@ class Parser(private val src: String, private val radix: Int = 10) {
             val start = i
             val word = WORDS.firstOrNull { src.startsWith(it, i) && !(radix == 16 && it.length == 1 && it[0] in 'A'..'F') }
             when {
-                radix != 10 && Character.digit(c, radix) >= 0 && (word == null || word.length == 1) -> {
-                    while (i < src.length && Character.digit(src[i], radix) >= 0) i++
+                radix != 10 && isDigitAt(i) -> {
+                    while (i < src.length && isDigitAt(i)) i++
                     out += Tok(T.NUM, src.substring(start, i), start, Rational.of(BigInteger(src.substring(start, i), radix)))
                 }
                 radix == 10 && (c.isDigit() || c == '.') -> {
@@ -228,9 +249,8 @@ class Parser(private val src: String, private val radix: Int = 10) {
             "or", "xor", "xnor" -> 2
             "and" -> 3
             "+", "-", "−" -> 10
-            "∠" -> 15
             "×", "*", "÷", "/", "·" -> 20
-            "nPr", "nCr" -> 25
+            "nPr", "nCr", "∠" -> 25
             "^" -> 40
             else -> null
         }

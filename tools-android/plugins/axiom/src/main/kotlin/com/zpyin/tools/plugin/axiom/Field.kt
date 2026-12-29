@@ -67,6 +67,7 @@ class Field(initial: String? = null, var onEnter: () -> Unit = {}) : InputTarget
         when (a) {
             is Action.Seq -> a.steps.forEach(::act)
             is Action.Ins -> { editor.insert(a.code); edited() }
+            Action.Times -> if (editor.afterDigit()) { editor.insert("×"); edited() }
             is Action.Tpl -> { editor.insertStruct(a.kind); edited() }
             is Action.Var -> { editor.insert(a.name); edited() }
             Action.Delete -> { editor.delete(); edited() }

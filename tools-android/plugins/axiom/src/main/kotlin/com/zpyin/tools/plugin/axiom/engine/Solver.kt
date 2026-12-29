@@ -110,8 +110,10 @@ class Solver(private val ev: Evaluator) {
 
     fun polyRoots(p: List<Num>): List<Root> {
         val roots = ArrayList<Root>()
+        if (p.size == 2) return listOf(Root(ops.div(ops.neg(p[0]), p[1])))
         if (p.all { it is Q }) {
-            var c = p.map { (it as Q).v }
+            // Every root once: repeated factors would also make the numeric search inaccurate.
+            var c = squareFree(p.map { (it as Q).v })
             // Rational root theorem on the integer-scaled polynomial; deflate exactly.
             while (c.size > 3) {
                 val r = rationalRoot(c) ?: break
@@ -121,6 +123,8 @@ class Solver(private val ev: Evaluator) {
             if (c.size == 3) roots += quadratic(c[2], c[1], c[0])
             else if (c.size == 2) roots += Root(exact(-c[0] / c[1]))
             else if (c.size > 3) roots += durandKerner(c.map { it.toDouble() })
+        } else if (p.size == 3) {
+            roots += quadratic(p[2].toDouble(), p[1].toDouble(), p[0].toDouble())
         } else {
             roots += durandKerner(p.map { it.toDouble() })
         }
@@ -143,6 +147,44 @@ class Solver(private val ev: Evaluator) {
         return listOf(Root(Cplx(reD, imD), re, im), Root(Cplx(reD, -imD), re, ops.neg(im)))
     }
 
+    /** The same for decimal coefficients; a discriminant that is only rounding noise is a double root. */
+    private fun quadratic(a: Double, b: Double, c: Double): List<Root> {
+        val d = b * b - 4 * a * c
+        if (abs(d) <= 1e-14 * max(b * b, abs(4 * a * c))) return listOf(Root(snap(-b / (2 * a))))
+        if (d < 0) {
+            val re = -b / (2 * a)
+            val im = abs(kotlin.math.sqrt(-d) / (2 * a))
+            return listOf(Root(cplx(re, im)), Root(cplx(re, -im)))
+        }
+        // Adding numbers of the same sign keeps the small root accurate.
+        val q = -(b + if (b < 0) -kotlin.math.sqrt(d) else kotlin.math.sqrt(d)) / 2
+        return listOf(Root(snap(q / a)), Root(snap(c / q)))
+    }
+
+    /** [c] without repeated factors: c / gcd(c, c′). */
+    private fun squareFree(c: List<Rational>): List<Rational> {
+        fun strip(p: List<Rational>) = p.dropLastWhile { it.isZero }
+        /** Quotient and remainder. */
+        fun divide(n: List<Rational>, d: List<Rational>): Pair<List<Rational>, List<Rational>> {
+            val rem = n.toMutableList()
+            val quo = MutableList(max(1, n.size - d.size + 1)) { Rational.ZERO }
+            for (k in n.size - d.size downTo 0) {
+                val f = rem[k + d.size - 1] / d.last()
+                quo[k] = f
+                for (j in d.indices) rem[k + j] = rem[k + j] - f * d[j]
+            }
+            return quo to strip(rem)
+        }
+        var a = c
+        var b = strip(c.drop(1).mapIndexed { i, v -> v * Rational.of((i + 1).toLong()) })
+        while (b.isNotEmpty()) {
+            val r = divide(a, b).second
+            a = b
+            b = r
+        }
+        return if (a.size <= 1) c else divide(c, a).first
+    }
+
     private fun rationalRoot(c: List<Rational>): Rational? {
         val lcm = c.fold(BigInteger.ONE) { acc, r -> acc / acc.gcd(r.den) * r.den }
         val ints = c.map { (it * Rational.of(lcm)).num }
@@ -150,9 +192,16 @@ class Solver(private val ev: Evaluator) {
         val a0 = ints[0].abs()
         val an = ints.last().abs()
         if (a0.bitLength() > 40 || an.bitLength() > 40) return null
-        for (p in divisors(a0.toLong())) for (q in divisors(an.toLong())) for (sign in longArrayOf(1, -1)) {
-            val r = Rational.of(sign * p, q)
-            if (evalPoly(c, r).isZero) return r
+        // Candidates p/q with q dividing the leading coefficient, taken next to the numeric roots: trying every
+        // pair of divisors would take minutes for large coefficients.
+        val near = durandKerner(c.map { it.toDouble() }).map { it.value }.filter { it !is Cplx }.map { it.toDouble() }
+        for (q in divisors(an.toLong())) for (x in near) {
+            val p = Math.rint(x * q)
+            if (abs(p) > 1e15) continue
+            for (k in -1L..1L) {
+                val r = Rational.of(p.toLong() + k, q)
+                if (evalPoly(c, r).isZero) return r
+            }
         }
         return null
     }
@@ -276,12 +325,14 @@ class Solver(private val ev: Evaluator) {
             var best: Pair<Double, Double>? = null
             var prevX = x0 - range
             var prevF = safe(prevX)
+            var before = Double.NaN
             for (i in 1..n) {
                 val cx = x0 - range + 2 * range * i / n
                 val cf = safe(cx)
-                if (prevF.isFinite() && cf.isFinite() && (prevF == 0.0 || prevF * cf < 0)) {
+                if (prevF.isFinite() && cf.isFinite() && (prevF == 0.0 && !fadesOut(::safe, prevX, before, cf, 2 * range / n) || prevF * cf < 0)) {
                     if (best == null || abs((prevX + cx) / 2 - x0) < abs((best.first + best.second) / 2 - x0)) best = prevX to cx
                 }
+                before = prevF
                 prevX = cx
                 prevF = cf
             }
@@ -290,11 +341,34 @@ class Solver(private val ev: Evaluator) {
         throw SolveError("Can't solve")
     }
 
+    /**
+     * True when f is 0 at [x] only because it underflows, as e^(−x) does at 750, or when [x] lies inside a flat
+     * stretch of zeros already seen: [before] and [after] are the neighbouring samples, [step] apart.
+     */
+    private fun fadesOut(f: (Double) -> Double, x: Double, before: Double, after: Double, step: Double): Boolean {
+        if (after == 0.0 && !(abs(before) > 0)) return true
+        for ((side, value) in listOf(x - step to before, x + step to after)) {
+            if (value == 0.0 || !value.isFinite()) continue
+            // Walk to the edge of the zero stretch and look at the last value before it.
+            var out = side
+            var zero = x
+            var last = value
+            repeat(200) {
+                val m = (out + zero) / 2
+                val fm = f(m)
+                if (fm == 0.0) zero = m else { out = m; last = fm }
+            }
+            if (abs(last) < 1e-200) return true
+        }
+        return false
+    }
+
     private fun bisect(f: (Double) -> Double, a0: Double, b0: Double): Double {
         var a = a0
         var b = b0
         var fa = f(a)
         if (fa == 0.0) return a
+        val size = max(abs(fa), abs(f(b)))
         for (i in 0 until 200) {
             val m = (a + b) / 2
             val fm = f(m)
@@ -304,9 +378,9 @@ class Solver(private val ev: Evaluator) {
             if (fa * fm < 0) b = m else { a = m; fa = fm }
         }
         val m = (a + b) / 2
-        // A sign change across a pole is not a root.
+        // A sign change across a pole or a jump is not a root; a steep curve only gets small relative to its surroundings.
         val fm = f(m)
-        if (!fm.isFinite() || abs(fm) > 1e-6) throw SolveError("Can't solve")
+        if (!fm.isFinite() || abs(fm) > 1e-6 * max(1.0, size)) throw SolveError("Can't solve")
         return m
     }
 
@@ -334,6 +408,11 @@ class Solver(private val ev: Evaluator) {
             return (0 until n).map { exact(m[it][n] / m[it][it]) }
         }
         val m = Array(n) { i -> DoubleArray(n + 1) { j -> if (j < n) a[i][j].toDouble() else b[i].toDouble() } }
+        // Rows scaled to size 1, so tiny coefficients are not mistaken for zeros.
+        for (row in m) {
+            val size = (0 until n).maxOf { abs(row[it]) }
+            if (size > 0) for (j in row.indices) row[j] /= size
+        }
         for (col in 0 until n) {
             val pivot = (col until n).maxBy { abs(m[it][col]) }
             if (abs(m[pivot][col]) < 1e-12) throw SolveError("No unique solution")
