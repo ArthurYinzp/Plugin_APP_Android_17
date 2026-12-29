@@ -105,17 +105,23 @@ def op_shell(conn, req):
                     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
         except (OSError, ConnectionError):
             pass
-        try:
+        if not ended.is_set():  # afterwards the number may belong to another process
             os.kill(pid, signal.SIGHUP)
-        except OSError:
-            pass
 
+    ended = threading.Event()
     threading.Thread(target=to_shell, daemon=True).start()
+    status = 0
     try:
         while True:
-            data = os.read(fd, 65536)
-            if not data:
-                break
+            try:
+                data = os.read(fd, 65536)
+            except OSError:
+                # Also happens for a moment while login reopens the terminal, so only believe it once the shell is gone.
+                status = status or os.waitpid(pid, os.WNOHANG)[0]
+                if status:
+                    break
+                time.sleep(0.02)
+                continue
             conn.sendall(data)
     except OSError:
         pass
@@ -124,11 +130,10 @@ def op_shell(conn, req):
             conn.shutdown(socket.SHUT_RDWR)
         except OSError:
             pass
-        try:
+        if not status:
             os.kill(pid, signal.SIGHUP)
-        except OSError:
-            pass
-        os.waitpid(pid, 0)
+            os.waitpid(pid, 0)
+        ended.set()
         os.close(fd)
 
 

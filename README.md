@@ -339,7 +339,7 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
    `ManualTest` 按说明书逐键操作并与说明书截图逐点比对；截图不在项目里，用 `-Pfx.figures=<目录>` 指定，不指定就跳过，剩余差异记在 `Figures.KNOWN`。界面截图：`-Pfx.screens=true`。
    机身文字含第三方商标，只供个人使用；公开发布前把 `Keyboard.kt` 里的 MAKER / MODEL / SERIES 以及插件名和说明里的型号改掉。
    **fx-991cnx**（1.0.0）：照 fx-991CN X（中文菜单版）制作，10 个模式，结构与 fx-991cw 相同，计算内核是各自独立的一份。测试时加 `-Pfx.figures=<目录>` 可与教程截图逐点比对，加 `-Pfx.screens=true` 可输出机身截图到 `Claude outputs/screens/fx-991cnx/`；教程截图有版权，不入库。机身上的品牌字样在 `Keyboard.kt` 开头的四个常量里，公开发布前应清空。
-   **ubuntu**（1.0.0，还没有在真机上验证）：用 Android 虚拟化框架（AVF）运行完整的 Ubuntu 26.04 LTS，目标设备是支持非受保护虚拟机的平板（天玑 9400+）。
+   **ubuntu**（1.0.0，系统、终端、桌面和文件互传已在 Mac 的虚拟机里测过，还没有在平板上验证）：用 Android 虚拟化框架（AVF）运行完整的 Ubuntu 26.04 LTS，目标设备是支持非受保护虚拟机的平板（天玑 9400+）。
    系统镜像和内核模块首次使用时从 Ubuntu 官方下载并校验 SHA-256；内核用 Ubuntu 24.04 的官方 6.8 版，打在插件包里（26.04 的 7.0 内核开了 `ARM64_HAFT`，有天玑手机因此卡死）。
    内核文件由 `fetchKernel` 任务下载到 `plugins/ubuntu/kernel/`，不提交到 git；升级内核时 `build.gradle.kts` 和 `Images.kt` 里的校验值要一起改。
    AVF 的接口不在公开 SDK 里，全部经反射调用（`Avf.kt`）。启动前要授权一次，卸载宿主后失效：
