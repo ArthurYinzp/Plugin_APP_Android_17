@@ -85,6 +85,32 @@ class PluginBackupTest {
     }
 
     @Test
+    fun localFilesStayOutOfTheBackupAndSurviveARestore() {
+        install("vm")
+        write("vm", "state.txt", "old")
+        write("vm", "no-backup/disk.img", "disk")
+        val file = ByteArrayOutputStream().also(backup::write).toByteArray()
+        assertFalse(String(file, Charsets.ISO_8859_1).contains("disk.img"))
+        write("vm", "state.txt", "new")
+        write("vm", "no-backup/disk.img", "newer disk")
+
+        backup.read(file.inputStream())
+
+        assertEquals("old", data("vm", "state.txt").readText())
+        assertEquals("newer disk", data("vm", "no-backup/disk.img").readText())
+    }
+
+    @Test
+    fun interruptedRestoreStillKeepsLocalFiles() {
+        write("vm", "state.txt", "restored")
+        val old = File(PluginLayout.dataRoot(app), ".vm.old/no-backup").apply { mkdirs() }
+        File(old, "disk.img").writeText("disk")
+        store.recoverInterrupted()
+        assertEquals("disk", data("vm", "no-backup/disk.img").readText())
+        assertEquals("restored", data("vm", "state.txt").readText())
+    }
+
+    @Test
     fun badOrEscapingFilesChangeNothing() {
         install("one"); write("one", "state.txt", "safe")
         listOf(

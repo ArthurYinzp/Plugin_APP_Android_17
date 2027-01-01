@@ -6,8 +6,9 @@ package com.zpyin.tools.sdk
  * plugin's AndroidManifest.xml. The contract only grows; breaking changes must bump [API_VERSION].
  */
 object PluginContract {
-    /** 2 adds [PluginHost.requestPermissions] and [PluginHost.startTask]; a plugin that uses them declares API 2. */
-    const val API_VERSION = 2
+    /** 2 adds [PluginHost.requestPermissions] and [PluginHost.startTask]; a plugin that uses them declares API 2.
+     * 3 adds [TaskType.LONG_RUNNING] and [NO_BACKUP_DIR]. */
+    const val API_VERSION = 3
     const val MIN_SUPPORTED_API = 1
 
     const val PACKAGE_PREFIX = "com.zpyin.tools.plugin."
@@ -24,6 +25,12 @@ object PluginContract {
      * The host declares the same name for itself and only opens plugins with an equal value.
      */
     const val META_LIBS = "com.zpyin.tools.plugin.LIBS"
+
+    /**
+     * Directory inside storageDir for large files that can be created again. The host's backup leaves it out,
+     * and restoring a backup keeps the one on the device. Since API 3.
+     */
+    const val NO_BACKUP_DIR = "no-backup"
 
     /** The plugin ID doubles as a directory name, so only safe characters are allowed. */
     val ID_PATTERN = Regex("[a-z0-9][a-z0-9_-]{0,63}")

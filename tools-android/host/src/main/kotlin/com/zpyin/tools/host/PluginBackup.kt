@@ -20,7 +20,7 @@ import java.util.zip.ZipOutputStream
  *
  *   tools-backup            format version (first entry)
  *   plugins/<id>.tplug      the plugin package; verified like any import when restored
- *   data/<id>/...           the plugin's private data
+ *   data/<id>/...           the plugin's private data, without its no-backup directory
  *
  * Callers hold the import lock. Both directions refuse to run while a plugin is open, so data is never
  * copied or replaced in the middle of a write.
@@ -65,7 +65,8 @@ internal class PluginBackup(
             for (id in ids) {
                 zip.add("$PLUGINS/$id.tplug", File(PluginLayout.pluginDir(context, id), PluginLayout.APK))
                 val data = PluginLayout.dataDir(context, id)
-                data.walkTopDown().filter { it.isFile }.forEach { f ->
+                val skipped = File(data, PluginContract.NO_BACKUP_DIR)
+                data.walkTopDown().onEnter { it != skipped }.filter { it.isFile }.forEach { f ->
                     zip.add("$DATA/$id/${f.relativeTo(data).invariantSeparatorsPath}", f)
                 }
             }
@@ -151,6 +152,8 @@ internal class PluginBackup(
                 error("Can't restore plugin data")
             }
         }
+        // Not part of any backup, so what the device already has stays (for example a virtual machine's disk).
+        store.keepLocalFiles(old, dest)
         dest.parentFile?.fsync()
         old.deleteRecursively()
     }

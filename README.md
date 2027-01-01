@@ -5,7 +5,7 @@
 优先级（发生冲突时按这个顺序取舍）：
 
 1. **性能**：宿主和共享库经过系统 AOT 编译；插件代码先由 JIT 编译、之后由系统在后台优化；重计算用 C++/Rust（NDK）。
-2. **功耗**：没有任何后台服务；插件不用时，它的代码不加载、进程不存在。
+2. **功耗**：除了用户自己启动的前台任务，没有任何后台服务；插件不用时，它的代码不加载、进程不存在。
 3. **能力**：插件可以使用宿主声明的全部安卓能力，并带自己的资源和原生库。
 
 ---
@@ -60,6 +60,7 @@ tools-android/
     ├── axiom/                    ← 科学计算器：自然显示、精确结果、矩阵/统计/分布/表格等 9 个模式
     ├── fx-991cw/                 ← 考试计算器：按键、布局、菜单和显示都照 fx-991CW 制作
     ├── fx-991cnx/                ← 考试计算器：按键、布局、中文菜单和显示都照 fx-991CN X 制作
+    ├── ubuntu/                   ← Ubuntu 26.04 虚拟机：终端、图形桌面、文件互传（Android 虚拟化框架）
     └── knowledge-map/            ← 知识地图：导入 zip，可拖动的图谱 + 离线课程页
 ```
 
@@ -115,8 +116,8 @@ class SamplePlugin : ToolPlugin {
 ### 3.3 API 版本
 
 - `plugin.API` 是契约版本号。宿主只打开 API 兼容的插件，不兼容的显示为“需要更新”。
-- 契约只增不改；破坏性修改必须升级 API 版本号。当前为 2（2 新增了 `requestPermissions` 和 `startTask`），API 1 的插件照常可用；
-  用到新增接口的插件要在 manifest 里声明 `API = 2`。
+- 契约只增不改；破坏性修改必须升级 API 版本号。当前为 3（2 新增了 `requestPermissions` 和 `startTask`；3 新增了 `TaskType.LONG_RUNNING` 和不备份的数据目录），旧 API 的插件照常可用；
+  用到新增接口的插件要在 manifest 里声明对应的 API 版本。
 - **共享库版本由指纹自动把关**：`build-logic` 把 Compose BOM、AndroidX、协程和 Kotlin 的版本号算成一个短指纹，写进宿主和每个插件包
   （`com.zpyin.tools.plugin.LIBS`，插件不用自己声明）。导入和打开时两边必须相同，否则显示“Needs rebuild”，不会等到运行时才崩溃。
   没有指纹的旧插件包按 `PluginLayout.LEGACY_LIBS`（加入指纹时的那套版本）处理，不升级共享库就不用重编。这个常量不要改。
@@ -133,10 +134,11 @@ if (host.requestPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permissio
 }
 ```
 
-- `MICROPHONE` 用于录音，`MEDIA_PROCESSING` 用于处理已有音视频（系统限制每天约 6 小时）。所有插件同一时间只能有一个任务。
+- `MICROPHONE` 用于录音，`MEDIA_PROCESSING` 用于处理已有音视频（系统限制每天约 6 小时）。`LONG_RUNNING`（API 3）用于用户启动、由用户停止的长期运行内容（虚拟机、服务器、几百 MB 的下载），没有时间限制，期间 CPU 保持唤醒。所有插件同一时间只能有一个任务。
 - 任务在 `:plugin` 进程的前台服务里运行，带通知和 Stop 按钮。任务结束后立刻释放唤醒锁、停止服务；没有插件界面打开时进程也随之退出。
 - 停止 = 取消协程，收尾写盘放在 `finally` + `NonCancellable`。重新打开插件后用 `host.runningTask` 找回任务。
-- 宿主没有 `INTERNET` 权限。模型文件用系统文件选择器导入到 `storageDir`；插件以后要联网，仍需更新宿主。
+- 宿主从 1.3.0 起声明了 `INTERNET`（ubuntu 插件要下载系统并让虚拟机上网）。权限是整个 App 共用的，所以每个插件技术上都能联网；目前只有 ubuntu 使用。
+- `storageDir/no-backup/`（`PluginContract.NO_BACKUP_DIR`，API 3）里的文件不进备份，恢复备份时保留本机原有的，适合很大或可以重新下载的文件。
 
 ---
 
@@ -149,7 +151,7 @@ if (host.requestPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permissio
   同名插件的数据会被备份覆盖，其他插件不动。损坏的插件不进备份，并在结果里列出名字。有插件在运行时不允许备份或恢复，备份和恢复期间也不能打开插件。系统自带的云备份和设备迁移仍然关闭。
 - **开发用 dropins（仅 debuggable 构建生效）**：`adb push` 到 `Android/data/com.zpyin.tools/files/dropins/` 的插件包，回到宿主时自动复制到私有缓存校验后导入；release 版关闭此入口以防外部存储注入。
 - **列表刷新**：只在宿主回到前台时读一次几个小文件；不注册广播，没有常驻开销。
-- **权限**：导入和普通插件不需要任何授权，也不需要 `REQUEST_INSTALL_PACKAGES`。清单里为 M5 声明了录音、通知、前台服务、唤醒锁和高频传感器，只有用到它们的插件才会弹出授权。
+- **权限**：导入和普通插件不需要任何授权，也不需要 `REQUEST_INSTALL_PACKAGES`。清单里声明了录音、通知、前台服务、唤醒锁、高频传感器、联网和虚拟机，只有录音和通知会在用到时弹出授权。虚拟机的两个权限系统不提供弹窗，要用 adb 授予一次，见 ubuntu 插件。
 - **界面**：英文界面。固定品牌配色：冷灰中性色加一个靛蓝强调色，跟随系统深浅色，不跟随壁纸取色，所以每台设备看起来一样。状态栏和底部导航栏全透明（edge-to-edge，三键导航也没有灰色遮罩），内容滚到导航栏下面。插件用同一个 `ToolsTheme`，透明系统栏由宿主的 `PluginActivity` 统一开启。
 
 ---
@@ -195,7 +197,7 @@ if (host.requestPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permissio
 | 宿主后台 CPU 占用 | 0 |
 | 插件关闭后残留进程 / 工作 | 0 |
 
-以上是目标，不是实测结果。宿主当前版本为 1.2.1，只通过了 JVM 单元测试、lint 和 release 构建，性能、功耗和真机行为还没有测量。
+以上是目标，不是实测结果。宿主当前版本为 1.3.0，只通过了 JVM 单元测试、lint 和 release 构建，性能、功耗和真机行为还没有测量。
 
 ---
 
@@ -251,7 +253,7 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
 - **不要随意升级共享库**（Compose、AndroidX、Kotlin、协程）。插件在运行时用宿主里的这些库；升级后宿主和所有插件必须一起重新编译、重新导入。
   不升级就不需要维护：已经编译好的宿主和插件可以一直用。
 - **签名密钥要备份**。密钥丢失后无法再更新宿主，也无法给新插件签名。
-- **宿主升级边界**：M5 需要的录音权限和前台服务已经在 1.2.0 预留。以后只有新的系统权限（例如联网）、共享库升级或 Android 大版本的兼容问题才需要更新宿主。
+- **宿主升级边界**：M5 需要的录音权限和前台服务已经在 1.2.0 预留。联网和虚拟机在 1.3.0 加入。以后只有新的系统权限、共享库升级或 Android 大版本的兼容问题才需要更新宿主。
 - 每次导出插件都会自动检查类名（见“插件构建规则”），宿主在导入和打开时核对共享库指纹（见 3.3）。
 
 签名：所有 release 包（宿主和每个插件）都用专用发布密钥 `tools-android/release.jks`（RSA 4096，有效期到 2126 年，别名 `tools`）签名，
@@ -337,6 +339,13 @@ adb push "../Claude outputs/apk/sample.tplug" /sdcard/Android/data/com.zpyin.too
    `ManualTest` 按说明书逐键操作并与说明书截图逐点比对；截图不在项目里，用 `-Pfx.figures=<目录>` 指定，不指定就跳过，剩余差异记在 `Figures.KNOWN`。界面截图：`-Pfx.screens=true`。
    机身文字含第三方商标，只供个人使用；公开发布前把 `Keyboard.kt` 里的 MAKER / MODEL / SERIES 以及插件名和说明里的型号改掉。
    **fx-991cnx**（1.0.0）：照 fx-991CN X（中文菜单版）制作，10 个模式，结构与 fx-991cw 相同，计算内核是各自独立的一份。测试时加 `-Pfx.figures=<目录>` 可与教程截图逐点比对，加 `-Pfx.screens=true` 可输出机身截图到 `Claude outputs/screens/fx-991cnx/`；教程截图有版权，不入库。机身上的品牌字样在 `Keyboard.kt` 开头的四个常量里，公开发布前应清空。
+   **ubuntu**（1.0.0，系统、终端、桌面和文件互传已在 Mac 的虚拟机里测过，还没有在平板上验证）：用 Android 虚拟化框架（AVF）运行完整的 Ubuntu 26.04 LTS，目标设备是支持非受保护虚拟机的平板（天玑 9400+）。
+   系统镜像和内核模块首次使用时从 Ubuntu 官方下载并校验 SHA-256；内核用 Ubuntu 24.04 的官方 6.8 版，打在插件包里（26.04 的 7.0 内核开了 `ARM64_HAFT`，有天玑手机因此卡死）。
+   内核文件由 `fetchKernel` 任务下载到 `plugins/ubuntu/kernel/`，不提交到 git；升级内核时 `build.gradle.kts` 和 `Images.kt` 里的校验值要一起改。
+   AVF 的接口不在公开 SDK 里，全部经反射调用（`Avf.kt`）。启动前要授权一次，卸载宿主后失效：
+   `adb shell pm grant com.zpyin.tools android.permission.MANAGE_VIRTUAL_MACHINE`、`adb shell pm grant com.zpyin.tools android.permission.USE_CUSTOM_VIRTUAL_MACHINE`。
+   虚拟机作为 `LONG_RUNNING` 任务运行，关闭界面后继续。每次启动由 `assets/guest/stage.py` 先配置系统再交给 systemd；`agent.py` 只通过 vsock 与插件通信，不监听网络。
+   终端是自写的 xterm 兼容实现（`Term.kt`），桌面是 Xfce + TigerVNC，客户端自写（`Desktop.kt`）。没有声音和 GPU 加速。
    **knowledge-map**（1.1.0）：导入 Knowledge Map 文件夹的 zip（自动找到 `_km/manifest.js`，先完整解压检查再替换旧内容）。
    图谱、目录、搜索、进度和标记是原生 Compose；图谱的连线来自 `_km/ctl/x*.js` 里的 `pre`（先学哪一页）。
    课程正文（公式、滑块、动画）本身是 JavaScript，在 WebView 里离线运行，去掉网页自带的顶栏和侧栏，由原生界面提供同样的功能：每个界面都能切换中英/EN/中文和明暗（跟随系统/浅色/深色），课程页内可打开目录并搜索；页面由 `Pages.kt` 从插件数据目录读出，不联网。

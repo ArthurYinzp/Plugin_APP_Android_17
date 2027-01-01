@@ -26,6 +26,13 @@ enum class TaskType {
 
     /** Works through existing audio or video without recording; the system allows about 6 hours a day. */
     MEDIA_PROCESSING,
+
+    /**
+     * Keeps something alive that the user started and will stop, such as a virtual machine,
+     * a server or a download of several hundred megabytes.
+     * No time limit, and the CPU stays awake throughout, so use it only while something really runs. Since API 3.
+     */
+    LONG_RUNNING,
 }
 
 /** Receiver of a foreground task's block. */
